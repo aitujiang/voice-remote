@@ -1,3 +1,4 @@
+import os
 # -*- coding: utf-8 -*-
 """voicecore.triggers 测试（不发真实网络，用本地 UDP）"""
 import sys
@@ -6,7 +7,8 @@ import socket
 import threading
 import time
 
-sys.path.insert(0, r"D:\dshworkingaiagentui")
+# 可移植：用本文件所在目录，clone 到别处也能跑
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 from voicecore import triggers as T

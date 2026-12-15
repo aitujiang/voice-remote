@@ -1,3 +1,4 @@
+import os
 # -*- coding: utf-8 -*-
 """voicecore.api 工具接口测试
 
@@ -6,7 +7,8 @@
 import sys
 import io
 
-sys.path.insert(0, r"D:\dshworkingaiagentui")
+# 可移植：用本文件所在目录，clone 到别处也能跑
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 from voicecore.api import VoiceAPI

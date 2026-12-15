@@ -7,7 +7,8 @@ import sys
 import os
 import io
 
-sys.path.insert(0, r"D:\dshworkingaiagentui")
+# 可移植：用本文件所在目录，clone 到别处也能跑
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 PASS = 0
@@ -148,7 +149,16 @@ ok("mode 校验", FI.load_files_config and True)
 
 section("index_find 三档（用真实索引）")
 import json
-idx_path = os.path.join(r"D:\dshworkingaiagentui", "index.json")
+idx_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.json")
+# 索引是运行时生成的（不进仓库）。刚 clone 下来没有 index.json 时，
+# 自动建一次（约 1.6 秒），否则下面「索引里已有 code 文件」会误报失败。
+if not os.path.exists(idx_path):
+    try:
+        import indexer
+        indexer.build_index()
+        M.load_index(force=True)   # 清掉可能已缓存的空索引
+    except Exception as _e:  # noqa: BLE001
+        print("  [提示] 自动构建索引失败：", _e)
 if os.path.exists(idx_path):
     d = json.load(open(idx_path, encoding="utf-8-sig"))
     items = d.get("items") if isinstance(d, dict) else d

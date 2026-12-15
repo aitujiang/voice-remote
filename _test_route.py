@@ -34,6 +34,18 @@ sys.path.insert(0, BASE_DIR)
 
 import launcher  # noqa: E402
 
+# 索引是运行时生成的（不进仓库）。刚 clone 下来没有 index.json，
+# Tier 1.7 的几条断言就会全崩 —— 这里缺了就自动建一次（约 1.6 秒）。
+if not launcher.load_index():
+    try:
+        import indexer
+        indexer.build_index()
+        # load_index() 有缓存：上面那次调用已经把空结果缓存住了，
+        # 构建完必须 force 重新加载，否则后面断言仍看到空索引。
+        launcher.load_index(force=True)
+    except Exception as _e:  # noqa: BLE001
+        print("  [提示] 自动构建索引失败，Tier 1.7 相关断言会失败：", _e)
+
 PASSED = []
 FAILED = []
 
