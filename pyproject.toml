@@ -1,0 +1,83 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice-assistant"
+version = "0.1.0"
+description = "Windows 语音助手（语音控制 PC）"
+requires-python = ">=3.12"
+# 注意：本项目目前不是可安装包，只是用 pyproject.toml 承载 [tool.mypy] 配置。
+# dependencies 刻意留空 —— 真实依赖没有走现代打包流程，
+# 加进来会误导人以为 `pip install -e .` 能装出完整环境。
+
+[tool.mypy]
+python_version = "3.12"
+
+# ---------------------------------------------------------------- 渐进式策略
+# 目标：**现在就能跑、不冒烟**，然后逐步收紧。
+# 不要一上来开 strict，6600 行零注解的代码库会报几千条，直接劝退。
+
+# 关键项：未注解的函数体**也要检查**。
+# 这是渐进式注解里性价比最高的一条 —— 不用先写注解就能抓到真实 bug
+# （如 None 上取属性、类型不匹配的参数传递）。
+check_untyped_defs = true
+# 渐进：不强制每个函数都写注解。后续要收紧时改成 True。
+disallow_untyped_defs = false
+# 第三方库基本没有类型信息（pywin32/comtypes/faster_whisper 等），
+# 不忽略会导致满屏 "Cannot find implementation or library stub"。
+ignore_missing_imports = true
+# 有注解的函数，其返回值必须和注解一致。
+# 这条即使渐进式也该开 —— 否则写了注解但不校验，注解就是装饰品。
+warn_return_any = true
+# 其他有用的告警（不影响"能跑"，只多给信息）
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+strict_equality = false
+# 不要因为"找不到实现"就直接放弃
+follow_imports = "normal"
+
+# ---------------------------------------------------------------- 排除范围
+# 排除语法说明：
+#   _*.py         —— 项目里 _ab_test.py / _rec.py / _mic.py 等一次性调试脚本，
+#                    没有长期维护价值
+#   _test_*.py    —— 已有测试脚本，历史代码，先不管（按需求）
+#   matrix_test.py / 诊断.py —— 一次性工具
+
+exclude = [
+    # 一次性调试脚本（下划线开头）
+    "^_[^/]*\\.py$",
+    # 已有测试（显式列出，虽然上面已被 _ 覆盖，保留是为了将来测试移到 tests/ 时仍生效）
+    "^(tests?/|_test_)",
+    # 一次性工具脚本
+    "^matrix_test\\.py$",
+    "^诊断\\.py$",
+    "^read_docx\\.py$",
+    # 虚拟环境和备份目录
+    "^\\.venv/",
+    "^360清理备份_",
+    "^清理备份_",
+    "^pip-",
+    "^models/",
+    # 本配置生成的产物目录
+    "^\\.mypy_cache/",
+]
+
+# ---------------------------------------------------------------- 分模块策略（后续 roadmap 用）
+# 全局 ignore_missing_imports 已经覆盖了 pywin32 / comtypes / faster_whisper
+# 等无 stub 的库，因此**不需要**再为它们单独写 overrides —— 写了反而会让
+# mypy 输出 "unused section" 噪音（本次实测踩过）。
+#
+# 等 voicecore/ 下的新代码稳定后，把下面这段取消注释，只对**新代码**收紧：
+#
+# [[tool.mypy.overrides]]
+# module = "voicecore.*"
+# disallow_untyped_defs = true
+# disallow_incomplete_defs = true
+
+[tool.pytest.ini_options]
+# 占位：目前项目用裸脚本 _test_*.py，没有 pytest 配置。
+# 这里留空避免将来加 pytest 时找不到配置。
+testpaths = []

@@ -1,0 +1,113 @@
+{
+  "_说明": "剧本配置。action 可用：open_url / open_app / focus / kill / set_volume / emergency_stop / notify / wait / click / input / key / wait_for / ocr_click / uia_dump",
+  "_通用动作说明": "click/input/key/wait_for 都按『文字』找控件，不需要为软件写适配。window 省略=前台窗口。",
+  "_音量说明": "set_volume 支持三分法：{\"op\":\"set\",\"value\":50} 设为绝对值 / {\"op\":\"increase\"} 大一点 / {\"op\":\"decrease\"} 小一点。不带 value 时相对量默认一步（10%），结果恒被截断在 0~上限。",
+  "_急停说明": "emergency_stop = 双层急停：① 取消在途命令 ② 音量归零到安全值(50)。优先级高于任何在途剧本。",
+
+  "调音量": {
+    "triggers": ["音量调到{level}", "音量调到{level}%", "音量设为{level}", "音量设为{level}%",
+                 "调到{level}%音量", "设为{level}%音量", "调音量"],
+    "_注意": "不要加「音量{level}」这种宽触发词，它会把「音量调大」当成 level=调大 吃掉",
+    "steps": [
+      { "action": "set_volume", "op": "set", "value": "{level}",
+        "label": "音量设为 {level}（上限内自动截断）" }
+    ],
+    "on_error": "stop"
+  },
+
+  "音量调大": {
+    "triggers": ["大一点", "大点声", "大声点", "声音大一点", "声音大点",
+                 "调大声音", "声音调大", "调大音量", "音量调大", "音量大一点", "音量调大一点",
+                 "音量加{step}", "音量加"],
+    "steps": [
+      { "action": "set_volume", "op": "increase", "value": "{step}", "default_step": 10,
+        "label": "音量 +{step}" }
+    ],
+    "on_error": "continue"
+  },
+
+  "音量调小": {
+    "triggers": ["小一点", "小点声", "小声点", "声音小一点", "声音小点",
+                 "调小声音", "声音调小", "调小音量", "音量调小", "音量小一点", "音量调小一点",
+                 "音量减{step}", "音量减"],
+    "steps": [
+      { "action": "set_volume", "op": "decrease", "value": "{step}", "default_step": 10,
+        "label": "音量 -{step}" }
+    ],
+    "on_error": "continue"
+  },
+
+  "急停": {
+    "triggers": ["停止", "取消", "算了"],
+    "steps": [
+      { "action": "emergency_stop", "label": "双层急停：取消在途命令 + 音量归零" }
+    ],
+    "on_error": "continue"
+  },
+
+  "写字": {
+    "triggers": ["写字", "记一下", "记事", "写备注", "开记事本"],
+    "steps": [
+      { "action": "open_app", "app": "记事本", "label": "打开记事本" },
+      { "action": "wait_for", "target": "文本编辑器", "window": "记事本", "timeout": 6, "label": "等记事本就绪" }
+    ],
+    "on_error": "stop"
+  },
+
+  "保存": {
+    "triggers": ["保存", "存一下", "存盘"],
+    "steps": [
+      { "action": "key", "keys": "^s", "label": "Ctrl+S 保存" }
+    ],
+    "on_error": "continue"
+  },
+
+  "截图": {
+    "triggers": ["截图", "截屏", "抓屏"],
+    "steps": [
+      { "action": "key", "keys": "{PRTSC}", "label": "截全屏" },
+      { "action": "notify", "text": "已截图到剪贴板", "label": "提示" }
+    ],
+    "on_error": "continue"
+  },
+
+  "全部最小化": {
+    "triggers": ["最小化全部", "收起所有窗口", "全部最小化", "回桌面"],
+    "steps": [
+      { "action": "key", "keys": "{WIN}d", "label": "Win+D 显示桌面" }
+    ],
+    "on_error": "continue"
+  },
+
+  "查看控件": {
+    "triggers": ["查看控件", "dump控件"],
+    "steps": [
+      { "action": "uia_dump", "window": "{window}", "label": "打印控件树" }
+    ],
+    "on_error": "continue"
+  },
+
+  "通用点击": {
+    "triggers": ["点击{target}", "点{target}", "按{target}"],
+    "steps": [
+      { "action": "click", "target": "{target}", "label": "点击 {target}" }
+    ],
+    "on_error": "continue"
+  },
+
+  "通用输入": {
+    "triggers": ["输入{text}", "打上{text}", "填{text}"],
+    "steps": [
+      { "action": "input_focused", "text": "{text}", "label": "输入 {text}" }
+    ],
+    "on_error": "continue"
+  },
+
+  "通用OCR点击": {
+    "triggers": ["识别点击{target}", "图像点击{target}"],
+    "steps": [
+      { "action": "ocr_click", "target": "{target}", "label": "OCR 点击 {target}" }
+    ],
+    "on_error": "continue"
+  }
+}

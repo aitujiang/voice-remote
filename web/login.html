@@ -1,0 +1,137 @@
+<!doctype html>
+<!--
+  语音遥控 │ 授权页（终末地风味）
+  ---------------------------------------------------------------------------
+  lan_voice.py 里 LOGIN_HTML 的重做样张：手机第一次打开要输入本机口令。
+  这是「阅读页」的气质，不是展示页：一栏、细线、只有一个强调块。
+  python -m http.server 8766  → http://127.0.0.1:8766/login.html
+-->
+<html
+  lang="zh-CN"
+  data-ef-ground="grid"
+  data-ef-accent="yellow"
+  data-ef-cut="standard"
+  data-ef-density="standard"
+  data-ef-motion="full"
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>语音遥控 │ 登录</title>
+    <script>
+      try {
+        const q = new URLSearchParams(location.search);
+        const t = q.get('theme') || localStorage.getItem('theme');
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="assets/endfield.css" />
+    <link rel="stylesheet" href="assets/voice.css" />
+    <style>
+      /* 一屏、一栏：登录页不滚动 */
+      main {
+        display: grid;
+        align-content: center;
+        min-height: 100dvh;
+        max-width: 26rem;
+        margin-inline: auto;
+        padding: 2.5rem var(--ef-pad) 4rem;
+        gap: 1.5rem;
+      }
+      .who {
+        display: grid;
+        gap: 0.4rem;
+      }
+      .who h1 {
+        margin: 0;
+        font-size: clamp(2.2rem, 10vw, 2.9rem);
+        font-weight: 800;
+        line-height: 1.1;
+      }
+      .who .lede {
+        margin: 0.35rem 0 0;
+        color: var(--ef-ink-2);
+        font-size: 0.95rem;
+        line-height: 1.75;
+      }
+      .rule {
+        border-top: 1px solid var(--ef-ink);
+      }
+      .hint {
+        color: var(--ef-ink-2);
+        font-size: 0.82rem;
+        line-height: 1.75;
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body class="ef ef-contours">
+    <div class="ef-tri ef-in-sweep" aria-hidden="true"><i></i><i></i><i></i></div>
+
+    <main>
+      <div class="who">
+        <p class="ef-eating ef-field" style="margin: 0">语音遥控 │ 局域网 │ 单机</p>
+        <p class="ef-eyebrow slash">Sign in</p>
+        <h1>登录</h1>
+        <p class="lede">输入这台电脑上显示的口令，才能用它的麦克风说话。</p>
+      </div>
+
+      <form class="ef-form" style="display: grid; gap: 1.1rem" onsubmit="return false">
+        <div class="rule" style="padding-top: 1.1rem">
+          <label class="field">
+            <span>本机口令</span>
+            <input id="token" type="password" inputmode="text" autocomplete="off" placeholder="输入电脑上显示的口令" autofocus />
+          </label>
+        </div>
+        <button class="ef-btn go" id="enter" type="button" style="justify-content: center; min-height: 3rem">连接并开始录音</button>
+        <p class="ef-notice" data-flag="失败" id="fail" role="alert" hidden>口令不对。看电脑窗口里打印的那一行，或者 _lan_token.txt。</p>
+      </form>
+
+      <div>
+        <p class="hint">
+          口令由电脑上的服务进程生成，写在 _lan_token.txt 里。它只属于这一次的会话，
+          重启服务就会换一个新的。手机连上以后，按住屏幕说话，声音走局域网发给电脑识别。
+        </p>
+      </div>
+    </main>
+
+    <script type="module">
+      import { wireTheme } from './assets/fx.js';
+      wireTheme();
+      const token = document.getElementById('token');
+      const fail = document.getElementById('fail');
+      document.getElementById('enter').addEventListener('click', () => {
+        if (!token.value.trim()) {
+          fail.hidden = false;
+          fail.textContent = '还没输入口令。口令在电脑上的 _lan_token.txt 里。';
+          token.focus();
+          return;
+        }
+        fail.hidden = true;
+        // 真机：先 POST /login 校验并种 Cookie，失败了再提示。
+        // （服务端 POST /login 成功返回 303 + Set-Cookie，失败返回登录页带错误）
+        fetch('/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'token=' + encodeURIComponent(token.value),
+          credentials: 'include',
+          redirect: 'manual',
+        })
+          .then(function (r) {
+            if (r.type === 'opaqueredirect' || r.status === 303 || r.status === 302) {
+              location.href = '/?t=' + encodeURIComponent(token.value);
+              return;
+            }
+            // 服务端把失败也渲染成登录页（200），据此判定
+            fail.hidden = false;
+            fail.textContent = '口令不对。看电脑窗口里打印的那一行，或者 _lan_token.txt。';
+            token.select();
+          })
+          .catch(function () {
+            fail.hidden = false;
+            fail.textContent = '连不上电脑。确认服务在运行，地址是电脑的局域网 IP。';
+          });
+      });
+    </script>
+  </body>
+</html>

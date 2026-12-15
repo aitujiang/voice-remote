@@ -1,0 +1,627 @@
+{
+  "_说明": "语音启动器 - 应用配置。加新软件只改这个文件，不用改代码。",
+  "看B站": {
+    "aliases": [
+      "看b站",
+      "b站",
+      "bilibili",
+      "哔哩哔哩",
+      "小破站",
+      "bili",
+      "必站",
+      "b战",
+      "b赞"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.bilibili.com"
+    },
+    "search": {
+      "aliases": [
+        "b站",
+        "bilibili",
+        "哔哩哔哩",
+        "小破站",
+        "bili",
+        "必站",
+        "b战",
+        "b赞"
+      ],
+      "types": {
+        "": "https://search.bilibili.com/all?keyword={query}",
+        "视频": "https://search.bilibili.com/video?keyword={query}",
+        "番剧": "https://search.bilibili.com/bangumi?keyword={query}",
+        "直播": "https://search.bilibili.com/live?keyword={query}",
+        "up主": "https://search.bilibili.com/upuser?keyword={query}",
+        "用户": "https://search.bilibili.com/upuser?keyword={query}",
+        "专栏": "https://search.bilibili.com/article?keyword={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "看抖音": {
+    "aliases": [
+      "看抖音",
+      "抖音",
+      "douyin",
+      "tiktok",
+      "斗音"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.douyin.com"
+    },
+    "search": {
+      "aliases": [
+        "抖音",
+        "douyin",
+        "斗音"
+      ],
+      "types": {
+        "": "https://www.douyin.com/search/{query}",
+        "视频": "https://www.douyin.com/search/{query}?type=video",
+        "用户": "https://www.douyin.com/search/{query}?type=user",
+        "直播": "https://www.douyin.com/search/{query}?type=live"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "看爱奇艺": {
+    "aliases": [
+      "看爱奇艺",
+      "爱奇艺",
+      "iqiyi",
+      "奇艺"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "C:\\Program Files\\IQIYI Video\\LStyle\\*\\QyClient.exe"
+    },
+    "search": {
+      "aliases": [
+        "爱奇艺",
+        "iqiyi",
+        "奇艺"
+      ],
+      "types": {
+        "": "https://so.iqiyi.com/so/q_{query}",
+        "视频": "https://so.iqiyi.com/so/q_{query}",
+        "电视剧": "https://so.iqiyi.com/so/q_{query}?source=input",
+        "电影": "https://so.iqiyi.com/so/q_{query}?source=input",
+        "综艺": "https://so.iqiyi.com/so/q_{query}?source=input"
+      }
+    },
+    "process": "QyClient.exe",
+    "window_title": "爱奇艺",
+    "timeout": 12,
+    "fallback": [
+      {
+        "type": "url",
+        "value": "https://www.iqiyi.com"
+      }
+    ]
+  },
+  "看腾讯视频": {
+    "aliases": [
+      "看腾讯视频",
+      "腾讯视频",
+      "tencent video",
+      "企鹅视频"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "D:\\Program Files\\QQLive\\QQLive.exe"
+    },
+    "search": {
+      "aliases": [
+        "腾讯视频",
+        "腾讯",
+        "企鹅视频"
+      ],
+      "types": {
+        "": "https://v.qq.com/x/search/?q={query}",
+        "视频": "https://v.qq.com/x/search/?q={query}"
+      }
+    },
+    "process": "QQLive.exe",
+    "window_title": "腾讯视频",
+    "timeout": 12,
+    "fallback": [
+      {
+        "type": "url",
+        "value": "https://v.qq.com"
+      }
+    ]
+  },
+  "看优酷": {
+    "aliases": [
+      "看优酷",
+      "优酷",
+      "youku"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.youku.com"
+    },
+    "search": {
+      "aliases": [
+        "优酷",
+        "youku"
+      ],
+      "types": {
+        "": "https://so.youku.com/search_video/q_{query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8,
+    "_备注": "本地客户端 D:\\YOUKU\\9.2.71.1001\\YOUKU.exe 在本机启动即秒退（退出码0），换工作目录/走快捷方式都无效，只能用网页"
+  },
+  "看芒果": {
+    "aliases": [
+      "看芒果",
+      "芒果tv",
+      "芒果",
+      "mgtv"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "D:\\MGTVPCC\\mgtv.exe"
+    },
+    "search": {
+      "aliases": [
+        "芒果",
+        "芒果tv",
+        "mgtv"
+      ],
+      "types": {
+        "": "https://so.mgtv.com/so?k={query}"
+      }
+    },
+    "process": "mgtv.exe",
+    "window_title": "芒果TV",
+    "timeout": 12,
+    "fallback": [
+      {
+        "type": "url",
+        "value": "https://www.mgtv.com"
+      }
+    ]
+  },
+  "看西瓜": {
+    "aliases": [
+      "看西瓜",
+      "西瓜视频",
+      "ixigua"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.ixigua.com"
+    },
+    "search": {
+      "aliases": [
+        "西瓜",
+        "西瓜视频",
+        "ixigua"
+      ],
+      "types": {
+        "": "https://www.ixigua.com/search/{query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "看YouTube": {
+    "aliases": [
+      "看youtube",
+      "youtube",
+      "油管",
+      "yt"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.youtube.com"
+    },
+    "search": {
+      "aliases": [
+        "youtube",
+        "油管",
+        "yt"
+      ],
+      "types": {
+        "": "https://www.youtube.com/results?search_query={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 10
+  },
+  "看知乎": {
+    "aliases": [
+      "看知乎",
+      "知乎",
+      "zhihu"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.zhihu.com"
+    },
+    "search": {
+      "aliases": [
+        "知乎",
+        "zhihu"
+      ],
+      "types": {
+        "": "https://www.zhihu.com/search?type=content&q={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "看微博": {
+    "aliases": [
+      "看微博",
+      "微博",
+      "weibo"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://weibo.com"
+    },
+    "search": {
+      "aliases": [
+        "微博",
+        "weibo"
+      ],
+      "types": {
+        "": "https://s.weibo.com/weibo?q={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "搜百度": {
+    "aliases": [
+      "百度",
+      "baidu",
+      "搜索"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.baidu.com"
+    },
+    "search": {
+      "aliases": [
+        "百度",
+        "baidu"
+      ],
+      "types": {
+        "": "https://www.baidu.com/s?wd={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8,
+    "_备注": "通用搜索兜底：没说平台的搜索可以落到这里"
+  },
+  "看快手": {
+    "aliases": [
+      "看快手",
+      "快手",
+      "kuaishou"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.kuaishou.com"
+    },
+    "search": {
+      "aliases": [
+        "快手",
+        "kuaishou"
+      ],
+      "types": {
+        "": "https://www.kuaishou.com/search/video?searchKey={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "看小红书": {
+    "aliases": [
+      "看小红书",
+      "小红书",
+      "xiaohongshu"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.xiaohongshu.com"
+    },
+    "search": {
+      "aliases": [
+        "小红书",
+        "xiaohongshu"
+      ],
+      "types": {
+        "": "https://www.xiaohongshu.com/search_result?keyword={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "听网易云": {
+    "aliases": [
+      "听网易云",
+      "网易云",
+      "网易云音乐",
+      "netease music"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://music.163.com"
+    },
+    "search": {
+      "aliases": [
+        "网易云",
+        "网易云音乐",
+        "netease"
+      ],
+      "types": {
+        "": "https://music.163.com/#/search/m/?s={query}",
+        "歌曲": "https://music.163.com/#/search/m/?s={query}&type=1",
+        "歌手": "https://music.163.com/#/search/m/?s={query}&type=100",
+        "专辑": "https://music.163.com/#/search/m/?s={query}&type=10"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "听QQ音乐": {
+    "aliases": [
+      "听qq音乐",
+      "qq音乐",
+      "qqmusic"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://y.qq.com"
+    },
+    "search": {
+      "aliases": [
+        "qq音乐",
+        "qqmusic"
+      ],
+      "types": {
+        "": "https://y.qq.com/n/ryqq/search?w={query}",
+        "歌曲": "https://y.qq.com/n/ryqq/search?w={query}&t=song",
+        "歌手": "https://y.qq.com/n/ryqq/search?w={query}&t=singer"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "听酷狗": {
+    "aliases": [
+      "听酷狗",
+      "酷狗",
+      "酷狗音乐",
+      "kugou"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.kugou.com"
+    },
+    "search": {
+      "aliases": [
+        "酷狗",
+        "kugou"
+      ],
+      "types": {
+        "": "https://www.kugou.com/yy/html/search.html#searchType=song&searchKeyWord={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "听酷我": {
+    "aliases": [
+      "听酷我",
+      "酷我",
+      "酷我音乐",
+      "kuwo"
+    ],
+    "launch": {
+      "type": "url",
+      "value": "https://www.kuwo.cn"
+    },
+    "search": {
+      "aliases": [
+        "酷我",
+        "kuwo"
+      ],
+      "types": {
+        "": "https://www.kuwo.cn/search/list?key={query}"
+      }
+    },
+    "process": "msedge.exe",
+    "timeout": 8
+  },
+  "记事本": {
+    "aliases": [
+      "记事本",
+      "notepad",
+      "文本编辑器",
+      "便签"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "C:\\Windows\\System32\\notepad.exe"
+    },
+    "process": "notepad.exe",
+    "window_title": "记事本",
+    "timeout": 6
+  },
+  "计算器": {
+    "aliases": [
+      "计算器",
+      "calculator",
+      "calc"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "C:\\Windows\\System32\\calc.exe"
+    },
+    "process": "CalculatorApp.exe",
+    "window_title": "计算器",
+    "timeout": 8
+  },
+  "希沃白板5": {
+    "aliases": [
+      "希沃白板5",
+      "希沃白板",
+      "希沃",
+      "白板",
+      "easinote",
+      "en5",
+      "西沃白板"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "D:\\EasiNote5\\swenlauncher\\swenlauncher.exe"
+    },
+    "process": "EasiNote.exe",
+    "window_title": "希沃白板",
+    "timeout": 10,
+    "_备注": "swenlauncher 是官方入口，会自己读注册表 ActualExePath 找到对应版本；已有实例时它会直接退出，靠标题激活"
+  },
+  "希沃授课助手": {
+    "aliases": [
+      "希沃授课助手",
+      "授课助手",
+      "希沃助手",
+      "easiagent"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "C:\\Program Files (x86)\\Seewo\\EasiAgent\\EasiAgent.exe"
+    },
+    "process": "EasiAgent.exe",
+    "window_title": "希沃授课助手",
+    "timeout": 10
+  },
+  "资源管理器": {
+    "aliases": [
+      "资源管理器",
+      "文件管理器",
+      "我的电脑",
+      "此电脑",
+      "explorer"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "C:\\Windows\\explorer.exe"
+    },
+    "process": "explorer.exe",
+    "window_title": "此电脑",
+    "timeout": 6
+  },
+  "任务管理器": {
+    "aliases": [
+      "任务管理器",
+      "taskmgr"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "C:\\Windows\\System32\\Taskmgr.exe"
+    },
+    "process": "Taskmgr.exe",
+    "window_title": "任务管理器",
+    "timeout": 8
+  },
+  "设置": {
+    "aliases": [
+      "设置",
+      "系统设置",
+      "settings"
+    ],
+    "launch": {
+      "type": "uri",
+      "value": "ms-settings:"
+    },
+    "window_title": "设置",
+    "timeout": 8
+  },
+  "Edge": {
+    "aliases": [
+      "edge",
+      "浏览器",
+      "edage",
+      "eage",
+      "微软浏览器"
+    ],
+    "launch": {
+      "type": "uri",
+      "value": "microsoft-edge:"
+    },
+    "process": "msedge.exe",
+    "window_title": "Microsoft Edge",
+    "multi_instance": true,
+    "timeout": 8
+  },
+  "_已废弃_抖音客户端": {
+    "aliases": [
+      "抖音客户端"
+    ],
+    "launch": {
+      "type": "uri",
+      "value": "douyin-pc://"
+    },
+    "process": "douyin.exe",
+    "window_title": "douyin",
+    "multi_instance": false,
+    "timeout": 8,
+    "_备注": "协议已验证可用，但改用网页版，此处保留备查"
+  },
+  "_已废弃_B站客户端": {
+    "aliases": [
+      "b站客户端"
+    ],
+    "launch": {
+      "type": "exe",
+      "value": "D:\\Program Files\\bilibili\\哔哩哔哩.exe"
+    },
+    "process": "哔哩哔哩.exe",
+    "window_title": "哔哩哔哩",
+    "multi_instance": false,
+    "timeout": 8,
+    "_备注": "无 URI 协议，只能走 exe 路径，换机器会失效"
+  },
+  "_环境": {
+    "edge_exe": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "默认超时秒": 8,
+    "whisper_size": "small",
+    "whisper_model_path": "D:\\dshworkingaiagentui\\models",
+    "mic_mode": "system",
+    "mic_silence": 120,
+    "mic_highpass": 0,
+    "whisper_vad": false,
+    "hold_key": "f9",
+    "exit_key": "f12",
+    "activate_only": [
+      "微信",
+      "QQ",
+      "夸克",
+      "Weixin",
+      "WeChat",
+      "剪映",
+      "剪映专业版",
+      "JianyingPro"
+    ],
+    "prelaunch": [
+      "微信",
+      "QQ",
+      "夸克",
+      "剪映"
+    ],
+    "_说明": "mic_mode=system 表示跟随系统默认录音设备（和微信一致，换麦克风/插拔自动生效）；mic_silence=静音判定阈值；mic_highpass=高通滤波 Hz（0=关闭）；whisper_size=模型大小",
+    "_mic说明": "不要写死 mic_device 编号——设备索引会随插拔重排（曾因编号2变成「立体声混音」导致完全录不到声音）。mic_mode 可选 system / name / index。"
+  }
+}

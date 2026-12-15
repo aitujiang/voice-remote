@@ -1,0 +1,218 @@
+/* ==========================================================================
+   voice.css — 语音遥控 · 终末地风味 界面补丁
+   --------------------------------------------------------------------------
+   在 endfield.css 之上补三件事，不改动套件本体：
+     1. 自托管 Saira（可变字体，宽度轴 50–125%）+ 中文黑体回退；
+        套件默认的 Noto Sans SC 本机没装，系统用「微软雅黑」顶上，
+        它同样是黑体、没有衬线，符合 endfield-ui 对中文的要求。
+     2. 产品变体：grid 底纹 + 标准切角 + 黄色强调（写在 <html data-ef-*> 上，
+        见各页面的 <html> 标签；此处只补字体）。
+     3. 本产品独有的部件：按住说话的大按键、电平条、通道状态行。
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Saira Variable';
+  /* 子集 woff2 优先（81KB，只含 ASCII+符号；中文走系统黑体），
+     整体 woff2 兜底（168KB），ttf 只给极旧浏览器（472KB）。
+     手机首屏从 817KB 降到约 130KB。 */
+  src: url('./fonts/Saira-subset.woff2') format('woff2'),
+       url('./fonts/Saira.woff2') format('woff2'),
+       url('./fonts/Saira.ttf') format('truetype');
+  font-weight: 100 900;
+  font-stretch: 50% 125%;
+  font-display: swap;
+}
+
+:root {
+  /* 拉丁字用 Saira（宽体），中文回退到系统黑体；不引入宋体、楷体 */
+  --ef-font-ui: 'Saira Variable', 'Saira', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --ef-font-text: 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+}
+
+/* ---------- 按住说话 ---------- */
+
+/* 触屏设备上主操作静止时就是黄底（endfield.css 的 @media (hover:none) 已经这么写，
+   但桌面浏览器给手机做样张时匹配不到）。这里不把整块面板铺黄——那会变成
+   "黄底横幅"；面板保持纸白 + 细线，黄只落在里面那块可按的「键」上：
+   形状：面板右下切角（整块可按），中间一块黄键，按下时键反白成墨。 */
+.ef-btn.talk {
+  --fill: var(--ef-panel);
+  --wipe: transparent;
+  color: var(--ef-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: clamp(170px, 30vh, 250px);
+  padding: 1.25rem 1.5rem;
+  border: 1px solid var(--ef-rule);
+  font-weight: 800;
+}
+.ef-btn.talk .talk-main {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  max-width: 22rem;
+  min-height: 5.5rem;
+  padding: 1rem;
+  background: var(--ef-signal);
+  color: var(--ef-on-signal);
+  font-size: clamp(1.3rem, 6.5vw, 1.75rem);
+  line-height: 1.2;
+}
+.ef-btn.talk .talk-sub {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ef-ink-2);
+}
+/* 录音中：面板铺斜线纹（"处理中"的既有语义），键反白成墨 */
+.ef-btn.talk.is-recording {
+  background: var(--ef-hatch), var(--ef-panel);
+  border-color: var(--ef-ink);
+}
+.ef-btn.talk.is-recording .talk-main {
+  background: var(--ef-ink);
+  color: var(--ef-signal);
+}
+.ef-btn.talk:active .talk-main {
+  background: var(--ef-ink);
+  color: var(--ef-signal);
+}
+
+/* ---------- 电平 / 状态行 ---------- */
+
+/* 麦克风电平：24 格机械进度条，读数是真的百分比（录音时由 RMS 换算） */
+.mic {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0.8rem 0.75rem;
+  border: 1px solid var(--ef-rule);
+  background: var(--ef-panel);
+}
+.mic .head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+/* 一行「通道 / 值」：给手机端的连接信息，用竖线分隔的字段 */
+.strips {
+  display: grid;
+  gap: 0.5rem;
+}
+.strips .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 1rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--ef-rule);
+}
+.strips .row:last-child {
+  border-bottom: 0;
+}
+.strips .row > .ef-field {
+  text-align: right;
+}
+
+/* 结果条：一条指令的下场。成功用墨底黄旗，失败用白底细框 + 黄旗（不用红）。 */
+.result {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.6rem 0.75rem;
+  align-items: baseline;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--ef-ink);
+  background: var(--ef-panel);
+}
+.result .flag {
+  padding: 0 0.4em;
+  background: var(--ef-signal);
+  color: var(--ef-on-signal);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.result .line {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.result .meta {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.9rem;
+}
+
+/* 设备通道：名称 + 状态章 + 一行说明，细线分隔 */
+.ef-ledger .who {
+  display: grid;
+  gap: 0.1rem;
+}
+.ef-ledger .who small {
+  color: var(--ef-ink-2);
+  font-size: 0.75rem;
+}
+
+/* 快捷指令：比筛选块高一点，手指好按 */
+.chips-quick .ef-chip {
+  min-height: 2.75rem;
+  font-size: 0.95rem;
+}
+
+/* 触屏热区：手机宽度下所有可点块至少 44px（顶栏的「深浅」、筛选块、快捷块） */
+@media (max-width: 719px) {
+  .ef-chip {
+    min-height: 2.75rem;
+  }
+  .ef-topbar .ef-btn.small {
+    min-height: 2.75rem;
+    padding-inline: 1.25rem 1.5rem;
+  }
+  .ef-act,
+  .ef-setting {
+    min-height: 3rem;
+  }
+  /* 表单里的主按钮也要过 44px（桌面 38px 够用，手指不够） */
+  .ef-form .ef-btn,
+  .ef-actions .ef-btn {
+    min-height: 2.75rem;
+    justify-content: center;
+  }
+}
+
+/* 手机页面的最小留白（套件 --ef-pad 在 360–430 宽下是 16px 左右） */
+.screen-body {
+  display: grid;
+  gap: 1.1rem;
+  padding: 1rem var(--ef-pad) 1.5rem;
+}
+
+/* 桌面控制台的页脚 */
+.console-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.5rem;
+  max-width: 88rem;
+  margin: 0 auto;
+  padding: 1rem var(--ef-pad) 2.5rem;
+  border-top: 1px solid var(--ef-rule);
+}
+
+/* 面板标题右侧的小链接：手机上也要够 44px（桌面保持紧凑） */
+@media (max-width: 600px) {
+  .ef-panel > h2 > a,
+  .ef-topbar h1 + a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding-inline: 0.5rem;
+    margin-inline-end: -0.5rem;
+  }
+}

@@ -1,0 +1,39 @@
+# 语音遥控 (voice-remote) 依赖
+# Python 3.12+
+# 安装：pip install -r requirements.txt
+
+# 语音识别（离线）
+faster-whisper>=1.0
+
+# 录音 / 音频
+numpy
+sounddevice
+soundfile
+
+# 手机遥控 / 控制台 WebSocket
+websockets
+
+# 桌面窗口
+pywebview
+
+# 音量控制
+pycaw
+comtypes
+
+# 全局热键（F9 / F10 / F12）
+keyboard
+
+# ESP32 单片机桥（可选）
+pyserial
+
+# 系统进程 / 资源
+psutil
+
+# 截图（部分能力）
+Pillow
+
+# 自签证书生成（HTTPS 服务）
+cryptography
+
+# 可选：本地 AI 兜底层（Tier 2）
+# llama-cpp-python

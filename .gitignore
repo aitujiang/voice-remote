@@ -1,0 +1,43 @@
+# ---- 运行环境 ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+.pip/
+
+# ---- 模型文件（约 1.1GB）----
+models/
+*.bin
+*.gguf
+
+# ---- 运行时数据（含本机路径 / 口令 / 私钥 / 日志）----
+index.json
+files_config.json
+runtime_settings.json
+routes.json
+voice_log.txt
+debug.log
+logs/
+_lan_token.txt
+_lan_cert/
+*.pem
+*.key
+*.crt
+
+# ---- 备份与临时文件 ----
+*.bak
+*.bak_*
+*_备份/
+清理备份_*/
+360清理备份_*/
+_baseline*/
+pip-*/
+
+# ---- 编辑器 / 系统 ----
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini

@@ -1,0 +1,3978 @@
+<!doctype html>
+<!--
+  语音遥控 │ 手机遥控端（终末地风味）
+  ---------------------------------------------------------------------------
+  这是 lan_voice.py 里 PAGE_HTML 的界面重做样张（同样的功能：按住说话、
+  看电平、看结果、看通道），按手机宽度设计（360–430）。
+  四个屏幕用 ?screen= 切换：remote（默认）/ records / devices / settings。
+  用本地静态服务器打开：
+      python -m http.server 8766      → http://127.0.0.1:8766/remote.html
+  真机数据来源：/ws 的 result 消息、GET /api/status、GET /api/caps。
+-->
+<html
+  lang="zh-CN"
+  data-ef-ground="grid"
+  data-ef-accent="yellow"
+  data-ef-cut="standard"
+  data-ef-density="standard"
+  data-ef-motion="full"
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>语音遥控 │ 手机 V2</title>
+    <script>
+      // ------------------------------------------------------------------
+      // ___EARLY_ERR：早期错误捕获（**非 module**，最先执行）
+      // ------------------------------------------------------------------
+      // 关键：如果 module 脚本本身解析失败（语法错/import 失败），
+      // module 里的任何代码都不会执行 —— 包括 module 内注册的错误监听。
+      // 那种情况下页面看起来就是「啥都没变、点啥没反应、也没有报错」。
+      // 所以把错误捕获放在这里的普通 script 里，它一定能跑到。
+      (function () {
+        window.__ERRORS = [];
+        function show(msg) {
+          try {
+            window.__ERRORS.push(msg);
+            var bar = document.getElementById('__errbar');
+            if (!bar) {
+              bar = document.createElement('div');
+              bar.id = '__errbar';
+              bar.style.cssText =
+                'position:fixed;left:0;right:0;top:0;z-index:99999;' +
+                'background:#FFFA00;color:#111;font:12px/1.6 ui-monospace,monospace;' +
+                'padding:8px 12px;white-space:pre-wrap;max-height:45vh;' +
+                'overflow:auto;border-bottom:1px solid #111';
+              (document.body || document.documentElement).appendChild(bar);
+            }
+            bar.textContent = '页面脚本错误（截图给开发者）：\n' +
+              window.__ERRORS.join('\n---\n');
+          } catch (e) {}
+        }
+        window.addEventListener('error', function (e) {
+          // module 解析失败时，e.target 是 script 元素，没有 message
+          if (e.target && e.target.tagName === 'SCRIPT') {
+            show('脚本加载/解析失败：' + (e.target.src || 'inline module'));
+            return;
+          }
+          show((e.message || '未知错误') + ' @ ' +
+               (e.filename || '') + ':' + (e.lineno || '') +
+               (e.colno ? ':' + e.colno : ''));
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason;
+          show('Promise 未处理：' + ((r && r.message) ? r.message : String(r)));
+        });
+        // 3 秒后如果 module 还没打点，说明它没跑起来
+        window.addEventListener('DOMContentLoaded', function () {
+          setTimeout(function () {
+            if (!window.__BOOT || window.__BOOT.length === 0) {
+              show('module 脚本没有执行（标题应变成 [xxx] 但没有）。' +
+                   '可能是语法错误、import 失败、或浏览器不支持 ES module。');
+            }
+          }, 3000);
+        });
+      })();
+      try {
+        const q = new URLSearchParams(location.search);
+        const t = q.get('theme') || localStorage.getItem('theme');
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+    <link rel="stylesheet" href="assets/endfield.css" />
+    <link rel="stylesheet" href="assets/voice.css" />
+    <style>
+      /* 只放版式；部件全部来自 endfield.css */
+      html {
+        -webkit-tap-highlight-color: transparent;
+        -webkit-text-size-adjust: 100%;
+      }
+      .screen[hidden] {
+        display: none !important;
+      }
+      /* 遥控屏：一屏装下，不留空档。
+         高度要减去固定标签栏，否则最后一行会被tabbar盖住 */
+      #remote {
+        display: flex;
+        flex-direction: column;
+        min-height: calc(100dvh - 76px - env(safe-area-inset-bottom, 0px));
+      }
+      #remote .screen-body {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 0.8rem;
+      }
+      /* 按键面板不抢满屏：黄只落在里面那块键上，剩下的高度给「最近三条」 */
+      #remote .talk {
+        min-height: clamp(180px, 24vh, 230px);
+      }
+      .recent {
+        display: grid;
+        gap: 0.15rem;
+      }
+      .recent .ef-pair {
+        margin: 0.15rem 0 0.35rem;
+      }
+      .recent .ef-ledger > li {
+        padding: 0.45rem 0;
+      }
+      .screen-body {
+        gap: 0.9rem;
+      }
+      .link-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding-bottom: 0.55rem;
+        border-bottom: 1px solid var(--ef-rule);
+      }
+      .chips-quick {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.5rem;
+      }
+      .chips-quick .ef-chip {
+        justify-content: center;
+      }
+      .rec-result {
+        min-height: 4.4rem;
+      }
+      .note {
+        color: var(--ef-ink-2);
+        font-size: 0.8rem;
+        line-height: 1.7;
+        margin: 0;
+      }
+      .empty {
+        padding: 1.75rem 1rem;
+        border: 1px solid var(--ef-rule);
+        background: var(--ef-hatch);
+        text-align: center;
+      }
+      .empty p {
+        display: inline-block;
+        margin: 0 0 1rem;
+        padding: 0.25rem 0.6rem;
+        background: var(--ef-paper);
+        font-weight: 600;
+      }
+
+      /* ---------- 规则与能力 ---------- */
+      .rules {
+        display: grid;
+        gap: 0.7rem;
+        padding-top: 0.9rem;
+        border-top: 1px solid var(--ef-rule);
+      }
+      .rules-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+
+      /* 四组：每组一个 1px 框，组内行用 1px 线分隔（不用卡片阴影） */
+      .known-groups {
+        display: grid;
+        gap: 0.9rem;
+      }
+      .known-group {
+        border: 1px solid var(--ef-rule);
+      }
+      .known-group > h3 {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin: 0;
+        padding: 0.45rem 0.6rem;
+        font-size: 0.9rem;
+        font-weight: 700;
+        border-bottom: 1px solid var(--ef-rule);
+      }
+      .known-group > h3 .cnt {
+        font-family: var(--ef-font-ui);
+        font-stretch: 112%;
+        font-size: 0.78rem;
+        font-weight: 400;
+        color: var(--ef-ink-2);
+      }
+      .known-group > h3 .grow {
+        margin-left: auto;
+      }
+
+      /* 一行 = 可点按钮（展开详情），所以用 <button>，键盘天然可达。
+         行本身**直角**（规范 §3.2：列表行必须直角）。 */
+      .known-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 0.2rem 0.6rem;
+        width: 100%;
+        padding: 0.5rem 0.6rem;
+        border: 0;
+        border-bottom: 1px solid var(--ef-rule);
+        border-radius: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        position: relative;
+      }
+      .known-row:last-of-type {
+        border-bottom: 0;
+      }
+      .known-row:hover {
+        background: var(--ef-paper);
+      }
+      .known-row:focus-visible {
+        outline: 2px solid var(--ef-trace);
+        outline-offset: -2px;
+      }
+      /* 自定义条目的左侧 4px 黄条：纵向拉满整行高度。
+         黄在这里表示「可点的主内容 / 你的东西」，属于规范 §3.1 的 ② 类。 */
+      .known-row.is-mine::before {
+        content: '';
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 4px;
+        background: var(--ef-signal);
+      }
+      .known-row.is-mine {
+        padding-left: calc(0.6rem + 4px);
+      }
+      .known-row .who {
+        display: flex;
+        align-items: baseline;
+        gap: 0.45rem;
+        min-width: 0;
+      }
+      .known-row .who .nm {
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .known-row .to {
+        font-size: 0.78rem;
+        color: var(--ef-ink-2);
+        text-align: right;
+        white-space: nowrap;
+      }
+      .known-row .to .arrow {
+        margin-right: 0.3em;
+      }
+      /* 停用的自定义规则：整体降一级，不抢眼 */
+      .known-row.is-off .who .nm,
+      .known-row.is-off .to {
+        color: var(--ef-ink-2);
+      }
+
+      /* 展开区：左侧 4px 墨色竖线 + 缩进；不可点，所以直角 */
+      .known-detail {
+        margin: 0;
+        padding: 0.55rem 0.6rem 0.6rem 0.95rem;
+        border-bottom: 1px solid var(--ef-rule);
+        border-left: 4px solid var(--ef-trace);
+        margin-left: 0.6rem;
+        display: grid;
+        gap: 0.22rem;
+        animation: known-open 320ms var(--ef-ease-snap) both;
+      }
+      @keyframes known-open {
+        from {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+      }
+      .known-detail .kv {
+        display: grid;
+        grid-template-columns: 4.2em minmax(0, 1fr);
+        gap: 0.6rem;
+        align-items: baseline;
+        font-size: 0.82rem;
+        line-height: 1.65;
+      }
+      .known-detail .kv > dt {
+        color: var(--ef-ink-2);
+        font-size: 0.78rem;
+      }
+      .known-detail .kv > dd {
+        margin: 0;
+        word-break: break-all;
+      }
+      .known-detail .steps {
+        display: grid;
+        gap: 0.1rem;
+      }
+      .known-detail .steps .st {
+        display: flex;
+        gap: 0.4rem;
+      }
+      .known-detail .steps .no {
+        color: var(--ef-ink-2);
+        flex: none;
+      }
+      .known-detail .acts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        margin-top: 0.35rem;
+      }
+      .known-detail .bad {
+        font-size: 0.78rem;
+        color: var(--ef-ink-2);
+        border-top: 1px dashed var(--ef-rule);
+        padding-top: 0.3rem;
+        margin-top: 0.2rem;
+      }
+      /* 「展开剩下 N 个」：完整的行宽按钮，带下边分隔 */
+      .known-more {
+        display: block;
+        width: 100%;
+        padding: 0.5rem 0.6rem;
+        border: 0;
+        border-top: 1px solid var(--ef-rule);
+        border-radius: 0;
+        background: var(--ef-paper);
+        color: var(--ef-ink);
+        font: inherit;
+        font-size: 0.82rem;
+        text-align: left;
+        cursor: pointer;
+      }
+      .known-more:hover {
+        background: var(--ef-chip);
+      }
+      .known-more:focus-visible {
+        outline: 2px solid var(--ef-trace);
+        outline-offset: -2px;
+      }
+      .known-empty {
+        padding: 0.9rem 0.7rem;
+        font-size: 0.84rem;
+        line-height: 1.75;
+        color: var(--ef-ink-2);
+        border-top: 1px solid var(--ef-rule);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .known-detail {
+          animation: none;
+        }
+      }
+
+      /* 编辑视图：动作分组 + 勾选后就地展开 */
+      .rule-groups {
+        display: grid;
+        gap: 0.75rem;
+      }
+      .rule-group > .gname {
+        font-family: var(--ef-font-ui);
+        font-stretch: 125%;
+        font-size: 0.72rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--ef-ink-2);
+        margin-bottom: 0.25rem;
+      }
+      .rule-pick {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.3rem 0;
+        cursor: pointer;
+      }
+      .rule-pick input {
+        width: 1.05rem;
+        height: 1.05rem;
+        accent-color: var(--ef-ink);
+        flex: none;
+      }
+      .rule-pick .ord {
+        font-family: var(--ef-font-ui);
+        font-stretch: 112%;
+        font-size: 0.75rem;
+        min-width: 1.1em;
+        color: var(--ef-ink-2);
+      }
+      @media (max-width: 719px) {
+        /* 手机上的动作勾选项也要够 44px 高，手指才点得准 */
+        .rule-pick {
+          min-height: 2.75rem;
+        }
+      }
+      /* 展开区：左侧 4px 墨色竖线 + 缩进；输入框直角不切角 */
+      .rule-fields {
+        margin: 0.15rem 0 0.4rem 1.35rem;
+        padding: 0.5rem 0 0.1rem 0.7rem;
+        border-left: 4px solid var(--ef-ink);
+        display: grid;
+        gap: 0.5rem;
+        animation: rule-open 320ms var(--ef-ease-snap) both;
+      }
+      @keyframes rule-open {
+        from {
+          opacity: 0;
+          transform: translateY(-4px);
+        }
+      }
+      .rule-fields label {
+        display: grid;
+        gap: 0.2rem;
+        font-size: 0.8rem;
+        color: var(--ef-ink-2);
+      }
+      .rule-fields input,
+      .rule-fields select {
+        font: inherit;
+        font-size: 0.92rem;
+        padding: 0.45rem 0.55rem;
+        border: 1px solid var(--ef-rule);
+        border-radius: 0;
+        background: var(--ef-panel);
+        color: var(--ef-ink);
+        width: 100%;
+        box-sizing: border-box;
+      }
+      .rule-fields input:focus-visible,
+      .rule-fields select:focus-visible,
+      .ef-select:focus-visible {
+        outline: 2px solid var(--ef-trace);
+        outline-offset: 1px;
+      }
+      .ef-select {
+        font: inherit;
+        font-size: 0.92rem;
+        padding: 0.45rem 0.55rem;
+        border: 1px solid var(--ef-rule);
+        border-radius: 0;
+        background: var(--ef-panel);
+        color: var(--ef-ink);
+        width: 100%;
+        box-sizing: border-box;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .rule-fields {
+          animation: none;
+        }
+      }
+
+      /* ---------- 文件浏览器（open_file 的「浏览…」） ---------- */
+      .rule-fields .fld-row {
+        display: flex;
+        gap: 0.4rem;
+        align-items: stretch;
+      }
+      .rule-fields .fld-row input {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .rule-fields .fld-row .ef-btn {
+        flex: 0 0 auto;
+      }
+      .rule-fields .fld-hint {
+        display: block;
+        color: var(--ef-ink-2);
+        font-size: 0.75rem;
+        line-height: 1.5;
+        margin-top: 0.25rem;
+      }
+      .rule-fields .has-browse {
+        display: block;
+      }
+      /* 用 p.fs-loc / p.fs-picked / p.ef-flag 提高优先级，盖过套件里的
+         .ef-dialog p（否则弹层里的黄旗会变成灰字，选中路径行距也会走样）。 */
+      p.fs-loc {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.6rem;
+        margin: 0.4rem 0 0.5rem;
+        padding-bottom: 0.5rem;
+        border-bottom: 1px solid var(--ef-rule);
+      }
+      p.fs-loc .ef-field {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .fs-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        max-height: 44vh;
+        overflow: auto;
+        border: 1px solid var(--ef-rule);
+      }
+      .fs-list > li {
+        border-bottom: 1px solid var(--ef-rule);
+      }
+      .fs-list > li:last-child {
+        border-bottom: 0;
+      }
+      .fs-list button {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        width: 100%;
+        min-height: 2.75rem;
+        padding: 0.55rem 0.6rem;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        color: var(--ef-ink);
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .fs-list button:is(:hover, :focus-visible) {
+        background: var(--ef-paper);
+      }
+      .fs-list button[aria-selected='true'] {
+        background: var(--ef-signal);
+        color: var(--ef-on-signal);
+        font-weight: 700;
+      }
+      .fs-list .fs-ico {
+        flex: 0 0 auto;
+        min-width: 2.2em;
+        font-size: 0.68rem;
+        letter-spacing: 0.08em;
+        color: var(--ef-ink-2);
+      }
+      .fs-list button[aria-selected='true'] .fs-ico {
+        color: inherit;
+      }
+      .fs-list .fs-name {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .fs-list .fs-size {
+        flex: 0 0 auto;
+        font-size: 0.7rem;
+        color: var(--ef-ink-2);
+      }
+      .fs-list button[aria-selected='true'] .fs-size {
+        color: inherit;
+      }
+      .fs-list .fs-empty {
+        padding: 0.9rem 0.6rem;
+        color: var(--ef-ink-2);
+        font-size: 0.85rem;
+      }
+      p.fs-picked {
+        margin: 0.5rem 0 0;
+        min-height: 1.4em;
+        overflow-wrap: anywhere;
+      }
+      p.ef-flag {
+        margin: 0.5rem 0 0;
+        padding: 0.4rem 0.6rem;
+        background: var(--ef-signal);
+        color: var(--ef-on-signal);
+        font-weight: 600;
+        font-size: 0.8rem;
+        line-height: 1.5;
+      }
+      /* 规则编辑器内容多，限高后在弹层内部滚动；文件浏览器同理 */
+      #rule-edit-dialog,
+      #fs-pick-dialog {
+        width: min(32rem, calc(100% - 2 * var(--ef-pad)));
+      }
+      /* 套件表单输入是 width:100% + padding（content-box），在弹层里会横着
+         顶出 1 个内边距的溢出，出现横向滚动条；这里收成 border-box。 */
+      #rule-edit-dialog .ef-form :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
+        box-sizing: border-box;
+      }
+      #rule-edit-dialog > .ef-panel,
+      #fs-pick-dialog > .ef-panel {
+        max-height: 88dvh;
+        overflow: auto;
+      }
+
+      /* ---------- 文件搜索（设置屏） ---------- */
+      .files {
+        display: grid;
+        gap: 0.7rem;
+        padding-top: 0.9rem;
+        border-top: 1px solid var(--ef-rule);
+      }
+      .files-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+      .files-body {
+        display: grid;
+        gap: 1rem;
+      }
+      .files-body[hidden],
+      .files-retry[hidden],
+      .fi-std[hidden],
+      .fi-list[hidden] {
+        display: none !important;
+      }
+      .files-retry {
+        margin: 0;
+      }
+      .fi-defs {
+        display: grid;
+        gap: 0.2rem;
+        margin-top: 0.15rem;
+      }
+      .fi-defs p {
+        display: flex;
+        align-items: baseline;
+        gap: 0.5rem;
+        margin: 0;
+        padding: 0.1rem 0 0.1rem 0.55rem;
+        border-left: 3px solid transparent;
+        color: var(--ef-ink-2);
+        font-size: 0.78rem;
+        line-height: 1.65;
+      }
+      .fi-defs p b {
+        flex: none;
+        min-width: 2.2em;
+        color: var(--ef-ink);
+        font-weight: 600;
+      }
+      .fi-defs p.is-on {
+        border-left-color: var(--ef-trace);
+        color: var(--ef-ink);
+      }
+      .fi-std {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(5.2rem, 1fr));
+        gap: 0.35rem;
+      }
+      .fi-check {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        min-height: 2.75rem;
+        padding: 0.3rem 0.5rem;
+        border: 1px solid var(--ef-rule);
+        background: var(--ef-panel);
+        box-sizing: border-box;
+        font-size: 0.86rem;
+        cursor: pointer;
+      }
+      .fi-check input {
+        flex: none;
+        width: 1.05rem;
+        height: 1.05rem;
+        margin: 0;
+        accent-color: var(--ef-ink);
+      }
+      .fi-check:has(input:focus-visible) {
+        outline: 2px solid var(--ef-trace);
+        outline-offset: -2px;
+      }
+      .fi-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        border: 1px solid var(--ef-rule);
+      }
+      .fi-list:empty {
+        border: 0;
+      }
+      .fi-list > li {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.35rem 0.5rem;
+        min-height: 2.75rem;
+        padding: 0.4rem 0.55rem;
+        border-bottom: 1px solid var(--ef-rule);
+        box-sizing: border-box;
+        font-size: 0.84rem;
+      }
+      .fi-list > li:last-child {
+        border-bottom: 0;
+      }
+      .fi-list .fi-empty {
+        display: block;
+        color: var(--ef-ink-2);
+        font-size: 0.8rem;
+        line-height: 1.7;
+      }
+      .fi-path {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        word-break: break-all;
+      }
+      .fi-custom .fi-path {
+        flex: 1 1 9rem;
+      }
+      .fi-add {
+        margin: 0;
+      }
+      .fi-acts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        margin-left: auto;
+      }
+      .fi-pin-main {
+        display: flex;
+        flex: 1 1 10rem;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.15rem 0.5rem;
+        min-width: 0;
+      }
+      .fi-pin-name {
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .fi-pin-path {
+        font-size: 0.75rem;
+        color: var(--ef-ink-2);
+        overflow-wrap: anywhere;
+      }
+      .fi-ord {
+        flex: none;
+        color: var(--ef-ink-2);
+      }
+      .fi-drive {
+        font-weight: 700;
+        font-size: 0.95rem;
+      }
+      .fi-index {
+        margin: 0;
+        color: var(--ef-ink);
+      }
+      .fi-dirty {
+        margin: 0;
+      }
+      .files-body .ef-btn {
+        min-height: 2.75rem;
+      }
+      #fs-pick-dialog .ef-btn[hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body class="ef ef-has-tabbar">
+    <!-- ===================== 遥控 ===================== -->
+    <section class="screen" id="remote" aria-label="遥控">
+      <header class="ef-topbar">
+        <h1 class="ef-pair"><span class="ef-eyebrow slash">Remote</span><span>遥控</span></h1>
+        <button class="ef-btn small" type="button" data-theme-toggle aria-label="切换深浅主题">深浅</button>
+      </header>
+
+      <div class="screen-body">
+        <div class="link-strip" id="link">
+          <span class="ef-state is-draft">连接中</span>
+          <span class="ef-field">—</span>
+          <span class="ef-field">—</span>
+        </div>
+
+        <!-- 电平：录音时换成实测 RMS，静止时归位；送出去以后换成「识别中」 -->
+        <div class="mic">
+          <div class="head">
+            <span class="ef-pair"><span class="ef-eyebrow slash">Input</span><span>输入电平</span></span>
+            <span class="ef-field" id="mic-read">待命 │ 未录音</span>
+          </div>
+          <div class="ef-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="麦克风输入电平" style="--p: 0">
+            <i></i>
+          </div>
+        </div>
+
+        <!-- 主操作：按住说话。触屏上静止就是黄底，按下擦入 -->
+        <button class="ef-btn go talk" id="talk" type="button" aria-describedby="talk-hint">
+          <span class="talk-main" id="talk-main">按住说话</span>
+          <span class="talk-sub" id="talk-hint">松开结束 │ 最长 15 秒</span>
+        </button>
+
+        <!-- 上一条指令的下场。初始是「待命」空态，不放假记录：
+             第一条结果由 /ws 的 result 消息或快捷块回填。 -->
+        <div class="result rec-result" id="result" aria-live="polite">
+          <span class="flag">待命</span>
+          <span class="line">按住说话，或者点下面的快捷块</span>
+        </div>
+
+        <!-- 常说的几句：点了就直接发，不用按住 -->
+        <div class="chips-quick" role="group" aria-label="快捷指令">
+          <button class="ef-chip" type="button" data-cmd="急停">急停</button>
+          <button class="ef-chip" type="button" data-cmd="截图">截图</button>
+          <button class="ef-chip" type="button" data-cmd="回桌面">回桌面</button>
+          <button class="ef-chip" type="button" data-cmd="保存">保存</button>
+        </div>
+
+        <!-- 最近三条：编号/时间/结果走记录屏，这里只给一眼。
+             内容由 /ping 的 log 真实填充；没有记录时显示空状态整句。 -->
+        <div class="recent">
+          <div class="ef-pair">
+            <span class="ef-eyebrow slash">Recent</span>
+            <span style="font-weight: 700; font-size: 0.95rem">最近</span>
+          </div>
+          <ul class="ef-ledger" id="recent-list"></ul>
+          <p class="note" id="recent-empty" hidden>还没有指令。按住按钮说一句，或者点上面的快捷块。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== 记录 ===================== -->
+    <section class="screen" id="records" aria-label="记录" hidden>
+      <header class="ef-topbar">
+        <h1 class="ef-pair"><span class="ef-eyebrow slash">Records</span><span>记录</span></h1>
+        <button class="ef-btn small" type="button" data-theme-toggle aria-label="切换深浅主题">深浅</button>
+      </header>
+      <div class="screen-body">
+        <label class="ef-search"><input type="search" id="rec-q" placeholder="搜索说过的指令" aria-label="搜索指令" autocomplete="off" /></label>
+        <div class="strips" role="group" aria-label="筛选" style="display: flex; flex-wrap: wrap; gap: 0.4rem">
+          <button class="ef-chip" type="button" data-filter="all" aria-pressed="true">全部 <span class="n" id="n-all">0</span></button>
+          <button class="ef-chip" type="button" data-filter="ok" aria-pressed="false">已执行 <span class="n" id="n-ok">0</span></button>
+          <button class="ef-chip" type="button" data-filter="fail" aria-pressed="false">未执行 <span class="n" id="n-fail">0</span></button>
+        </div>
+        <p class="ef-eyebrow slash" id="rec-month" style="margin: 0.25rem 0 -0.35rem" hidden></p>
+        <!-- 记录行由脚本按 /api/ui/history 渲染；空状态见下方 #rec-empty -->
+        <ol class="ef-records" id="rows"></ol>
+        <div class="empty" id="rec-empty" hidden>
+          <p>还没有录音记录。第一次按住说话之后，每一条都会编号列在这里。</p>
+          <a class="ef-btn go" href="?screen=remote">去按住说话</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== 设备 ===================== -->
+    <section class="screen" id="devices" aria-label="设备" hidden>
+      <header class="ef-topbar">
+        <h1 class="ef-pair"><span class="ef-eyebrow slash">Devices</span><span>设备</span></h1>
+        <button class="ef-btn small" type="button" data-theme-toggle aria-label="切换深浅主题">深浅</button>
+      </header>
+      <div class="screen-body">
+        <section class="ef-panel">
+          <h2>通道</h2>
+          <ul class="ef-ledger" id="ch-rows">
+            <li>
+              <span class="who"><b>局域网 │ WebSocket</b><small>手机、平板，同一网段</small></span>
+              <span class="ef-state is-draft" data-state="ws">检测中</span>
+            </li>
+            <li>
+              <span class="who"><b>文字接口</b><small>/api/text 与 /api/call</small></span>
+              <span class="ef-state is-draft" data-state="text">检测中</span>
+            </li>
+            <li>
+              <span class="who"><b>ESP32 桥</b><small>单片机按钮、传感器</small></span>
+              <span class="ef-state is-draft">等待配对</span>
+            </li>
+            <li>
+              <span class="who"><b>Home Assistant</b><small>全屋灯、门锁</small></span>
+              <span class="ef-state is-draft" data-state="ha">读取中</span>
+            </li>
+          </ul>
+        </section>
+
+        <section class="ef-panel">
+          <h2>能力</h2>
+          <ul class="ef-ledger" id="cap-rows">
+            <li>
+              <span class="who"><b>音量</b><small>Windows 系统音量</small></span>
+              <span class="ef-state is-draft" data-state="vol">读取中</span>
+            </li>
+            <li>
+              <span class="who"><b>灯</b><small>需接 Home Assistant 网关</small></span>
+              <span class="ef-state is-draft">待接通</span>
+            </li>
+            <li>
+              <span class="who"><b>门锁</b><small>危险动作，每次都要确认</small></span>
+              <span class="ef-state is-draft">待接通</span>
+            </li>
+            <li>
+              <span class="who"><b>郊狼强度 A</b><small>需硬件，上限 60</small></span>
+              <span class="ef-state is-draft">待接通</span>
+            </li>
+          </ul>
+        </section>
+
+        <p class="note">通道和能力的显示跟着服务端的状态走。没接执行器的能力只占位，不会出现在可执行列表里。</p>
+      </div>
+    </section>
+
+    <!-- ===================== 设置 ===================== -->
+    <section class="screen" id="settings" aria-label="设置" hidden>
+      <header class="ef-topbar">
+        <h1 class="ef-pair"><span class="ef-eyebrow slash">Config</span><span>设置</span></h1>
+        <button class="ef-btn small" type="button" data-theme-toggle aria-label="切换深浅主题">深浅</button>
+      </header>
+      <div class="screen-body">
+        <form class="ef-form" id="settings-form" style="display: grid; gap: 1rem">
+          <label class="field"><span>服务器</span><input id="srv" readonly /><small>电脑在局域网里的地址，端口从页面读，不用手填。</small></label>
+          <label class="field"><span>本机口令</span><input id="tok" readonly value="••••••••" /><small>口令在电脑上的 _lan_token.txt 里，这里不显示内容。</small></label>
+          <div class="field">
+            <span>麦克风</span>
+            <div class="ef-seg" role="radiogroup" aria-label="麦克风" id="mic-seg">
+              <label><input type="radio" name="mic" value="system" disabled /><span>系统</span></label>
+              <label><input type="radio" name="mic" value="name" disabled /><span>耳机</span></label>
+              <label><input type="radio" name="mic" value="index" disabled /><span>按编号</span></label>
+            </div>
+            <small id="mic-note">读取中……</small>
+          </div>
+          <div>
+            <label class="ef-setting">
+              <span><b>白名单模式</b><small id="wl-note">只放行已知说法，最稳。</small></span>
+              <input class="ef-switch" type="checkbox" role="switch" id="sw-whitelist" disabled />
+            </label>
+            <label class="ef-setting">
+              <span><b>录音提示音</b><small>按下和松开时各响一下。</small></span>
+              <input class="ef-switch" type="checkbox" role="switch" id="sw-beep" disabled />
+            </label>
+            <label class="ef-setting">
+              <span><b>保持屏幕常亮</b><small>说话时不让屏幕熄灭。</small></span>
+              <input class="ef-switch" type="checkbox" role="switch" id="sw-wake" />
+            </label>
+          </div>
+          <button class="ef-btn go" type="button" id="save">保存设置</button>
+          <p class="ef-field" style="margin: 0" id="save-note">改动会写到电脑上的配置里。</p>
+
+          <!-- ============ 规则与能力 ============ -->
+          <!-- 先让你看到「现在认识哪些话」，再点开看细节。
+               四组：打开 / 搜索 / 剧本 / 我的规则。
+               每组默认 3 条，超出部分点「展开剩下 N 个」。
+               点任意一行就地展开（可同时展开多条），不弹窗不跳转。 -->
+          <section class="rules" id="rules-section">
+            <div class="rules-head">
+              <span class="ef-pair">
+                <span class="ef-eyebrow slash">Known</span>
+                <span>规则与能力</span>
+              </span>
+              <span class="ef-field" id="rules-count">— </span>
+            </div>
+
+            <div id="known-groups" class="known-groups"></div>
+
+            <p class="note" id="known-empty" hidden>
+              读不到应用和剧本清单。检查电脑上的服务是否在运行。
+            </p>
+          </section>
+
+          <!-- ============ 文件搜索 ============ -->
+          <!-- 索引范围 / 常用目录 / 钉住文件 / 磁盘顺序。数据全走 /api/ui/files；
+               后端接口没上线时只显示黄旗 + 重试，不白屏、不抛错。 -->
+          <section class="files" id="file-search" aria-labelledby="file-search-title">
+            <div class="files-head">
+              <span class="ef-pair">
+                <span class="ef-eyebrow slash">Files</span>
+                <span id="file-search-title">文件搜索</span>
+              </span>
+              <span class="ef-field" id="rfi-sum">读取中…</span>
+            </div>
+
+            <p class="ef-flag" id="rfi-flag" aria-live="polite" hidden></p>
+
+            <div class="files-body" id="rfi-body" hidden>
+              <label class="field">
+                <span>模式</span>
+                <select id="rfi-mode" class="ef-select">
+                  <option value="common">常用</option>
+                  <option value="minor">少数</option>
+                  <option value="full">完全</option>
+                </select>
+                <div class="fi-defs" id="rfi-defs">
+                  <p data-mode="common"><b>常用</b><span>高频文件（图片 / 视频 / 音频 / 文档 / 应用 / 文件夹）</span></p>
+                  <p data-mode="minor"><b>少数</b><span>按住 F10 说话时额外搜 .py .js .apk .zip 等</span></p>
+                  <p data-mode="full"><b>完全</b><span>全部磁盘（慢，会跳过系统目录）</span></p>
+                </div>
+              </label>
+
+              <div class="field">
+                <span>常用目录</span>
+                <small id="rfi-std-hint">勾上的目录会进索引；取消勾选就不搜这里。</small>
+                <div class="fi-std" id="rfi-std" role="group" aria-label="六个标准目录"></div>
+                <ul class="fi-list fi-custom" id="rfi-custom" aria-label="自定义目录" hidden></ul>
+                <p class="fi-add"><button class="ef-btn small" type="button" id="rfi-add-dir">+ 添加目录</button></p>
+              </div>
+
+              <div class="field">
+                <span>钉住的常用</span>
+                <small>钉住的文件在搜索结果里排最前面。</small>
+                <ol class="fi-list fi-pins" id="rfi-pins" aria-label="钉住的常用文件"></ol>
+                <p class="fi-add"><button class="ef-btn small" type="button" id="rfi-add-pin">+ 钉住文件</button></p>
+                <p class="note" id="rfi-pin-msg" aria-live="polite" hidden></p>
+                <p class="ef-flag" id="rfi-pin-flag" aria-live="polite" hidden></p>
+              </div>
+
+              <div class="field">
+                <span>磁盘顺序</span>
+                <small>找文件时按这个顺序搜盘；用上下按钮调整，不用拖拽。</small>
+                <ol class="fi-list fi-disks" id="rfi-disks" aria-label="搜索磁盘顺序"></ol>
+              </div>
+
+              <div class="field">
+                <span>索引</span>
+                <p class="fi-index ef-field" id="rfi-index">—</p>
+                <p class="fi-add"><button class="ef-btn small" type="button" id="rfi-reindex">重新建立索引</button></p>
+                <p class="note" id="rfi-reindex-note" aria-live="polite" hidden></p>
+              </div>
+
+              <p class="ef-field fi-dirty" id="rfi-note">改完点「保存」写到电脑上。</p>
+              <p class="ef-actions">
+                <button class="ef-btn go" type="button" id="rfi-save">保存</button>
+              </p>
+            </div>
+
+            <p class="ef-actions files-retry" id="rfi-retry-row" hidden>
+              <button class="ef-btn small" type="button" id="rfi-retry">重试</button>
+            </p>
+          </section>
+
+          <!-- 新建 / 编辑规则的弹层：只有点「+ 新建」或「编辑」才出现，
+               不再作为设置页的默认内容。 -->
+          <dialog class="ef-dialog" id="rule-edit-dialog" aria-labelledby="rule-edit-title">
+            <div class="ef-panel cut-br">
+              <p class="ef-eyebrow slash">Rule</p>
+              <h2 id="rule-edit-title">新建规则</h2>
+
+              <div class="ef-form" style="display: grid; gap: 0.9rem; margin-top: 0.8rem">
+                <label class="field">
+                  <span>规则名</span>
+                  <input id="rule-name" placeholder="例如：晚安" autocomplete="off" />
+                </label>
+
+                <div class="field">
+                  <span>说什么</span>
+                  <select id="rule-say-kind" class="ef-select">
+                    <option value="any">包含任意一个</option>
+                    <option value="all">全部都要包含</option>
+                    <option value="prefix">以其中之一开头</option>
+                    <option value="regex">正则表达式</option>
+                  </select>
+                  <input id="rule-say" placeholder="用 、 或换行分隔，例如：晚安、睡觉了" autocomplete="off" />
+                  <small id="rule-say-note">说下面任意一句就会触发。</small>
+                </div>
+
+                <div class="field">
+                  <span>做什么</span>
+                  <small>勾几个就按勾的顺序依次执行。</small>
+                </div>
+                <div id="rule-actions" class="rule-groups"></div>
+
+                <label class="field">
+                  <span>匹配优先级</span>
+                  <select id="rule-priority" class="ef-select">
+                    <option value="first">最前（先于内置匹配）</option>
+                    <option value="last">最后（内置都不中才用）</option>
+                  </select>
+                </label>
+
+                <label class="field">
+                  <span>错误处理</span>
+                  <select id="rule-on-error" class="ef-select">
+                    <option value="continue">继续执行后续动作</option>
+                    <option value="stop">出错就停</option>
+                  </select>
+                </label>
+
+                <label class="ef-setting">
+                  <span><b>启用</b><small>关掉之后这条规则不参与匹配。</small></span>
+                  <input class="ef-switch" type="checkbox" role="switch" id="rule-enabled" checked />
+                </label>
+              </div>
+
+              <p class="ef-flag" id="rule-error" hidden></p>
+              <p class="ef-actions" style="margin-top: 0.9rem">
+                <button class="ef-btn" type="button" id="rule-cancel">取消</button>
+                <button class="ef-btn go" type="button" id="rule-save">保存</button>
+              </p>
+            </div>
+          </dialog>
+
+          <div>
+            <p class="ef-eyebrow slash">Danger</p>
+            <p class="note" style="margin: 0.4rem 0 0.75rem" id="revoke-note">
+              换一个新口令写进电脑上的 _lan_token.txt。当前这台服务要重启之后才认新口令，
+              那时所有设备都要用新口令重新登录。
+            </p>
+            <button class="ef-btn danger" type="button" data-open="confirm" id="revoke">换一个新口令</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <nav class="ef-tabbar can-rail" aria-label="主导航">
+      <a href="?screen=remote" data-tab="remote"><small>Remote</small>遥控</a>
+      <a href="?screen=records" data-tab="records"><small>Records</small>记录</a>
+      <a href="?screen=devices" data-tab="devices"><small>Devices</small>设备</a>
+      <a href="?screen=settings" data-tab="settings"><small>Config</small>设置</a>
+    </nav>
+
+    <dialog class="ef-dialog" id="confirm" aria-labelledby="confirm-title">
+      <div class="ef-panel cut-br">
+        <p class="ef-eyebrow slash">Confirm</p>
+        <h2 id="confirm-title">换一个新口令？</h2>
+        <p>会生成一串随机口令写进电脑上的 _lan_token.txt。当前服务要重启后才启用新口令，那时所有设备都要重新登录。</p>
+        <p class="ef-actions">
+          <button class="ef-btn small" type="button" data-close>取消</button>
+          <button class="ef-btn small danger" type="button" id="revoke-ok">换口令</button>
+        </p>
+      </div>
+    </dialog>
+
+    <!-- 文件浏览器：选 open_file 的具体文件。点目录进目录、点文件选中。 -->
+    <dialog class="ef-dialog" id="fs-pick-dialog" aria-labelledby="fs-pick-title">
+      <div class="ef-panel cut-br">
+        <p class="ef-eyebrow slash">Pick</p>
+        <h2 id="fs-pick-title">选择文件</h2>
+        <p class="fs-loc"><span class="ef-field" id="fs-cur">读取中…</span>
+          <button class="ef-btn small" type="button" id="fs-up">上一层</button></p>
+        <ul class="fs-list" id="fs-list" role="listbox" aria-label="目录和文件"></ul>
+        <p class="ef-field fs-picked" id="fs-picked">未选</p>
+        <p class="ef-flag" id="fs-err" hidden></p>
+        <p class="ef-actions">
+          <button class="ef-btn small" type="button" id="fs-cancel">取消</button>
+          <button class="ef-btn small" type="button" id="fs-here" hidden>选定当前目录</button>
+          <button class="ef-btn small go" type="button" id="fs-ok" disabled>选定</button>
+        </p>
+      </div>
+    </dialog>
+
+    <script type="module">
+      import { wireTheme, wireDialogs, toast, flashDone } from './assets/fx.js';
+      // ============================================================
+      // 启动探针
+      // ------------------------------------------------------------
+      // 手机上没法看 F12 控制台。这里把「JS 跑到哪一步」写进页面标题
+      // 和状态行，这样一眼就能判断：标题没变 = JS 根本没执行；
+      // 停在某一步 = 那一步之后出错。
+      // ============================================================
+      window.__BOOT = window.__BOOT || [];
+      function __bootStage(name) {
+        try {
+          window.__BOOT.push(name);
+          document.title = '语音遥控 [' + name + ']';
+          const t = document.getElementById('statusText');
+          if (t) t.textContent = '启动: ' + name;
+        } catch (e) {}
+      }
+      __bootStage('js-start');
+
+
+      // ============================================================
+      // 全局错误可见化
+      // ------------------------------------------------------------
+      // 手机上没有 F12 控制台，JS 一抛错页面就"点啥没反应"，
+      // 用户只能看到"卡死"。这里把任何未捕获错误显示成页面顶部的黄条，
+      // 让人能直接看到是哪一行出的问题（黄=要看一眼，符合 UI-STYLE）。
+      // ============================================================
+      function __showFatal(msg) {
+        try {
+          let bar = document.getElementById('__errbar');
+          if (!bar) {
+            bar = document.createElement('div');
+            bar.id = '__errbar';
+            bar.style.cssText =
+              'position:fixed;left:0;right:0;top:0;z-index:99999;' +
+              'background:#FFFA00;color:#111;font:12px/1.6 ui-monospace,monospace;' +
+              'padding:8px 12px;white-space:pre-wrap;max-height:45vh;' +
+              'overflow:auto;border-bottom:1px solid #111;' +
+              'border-bottom-right-radius:0;box-shadow:none';
+            document.body.appendChild(bar);
+          }
+          bar.textContent = '页面脚本错误（截图给开发者）：\n' + msg;
+        } catch (e) { /* 连错误条都建不出来就算了 */ }
+      }
+      window.addEventListener('error', function (e) {
+        __showFatal((e.message || '未知错误') + '\n' +
+                    (e.filename || '') + ' : ' + (e.lineno || '') +
+                    (e.colno ? ':' + e.colno : ''));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason;
+        __showFatal('Promise 未处理：' + ((r && r.message) ? r.message : String(r)));
+      });
+      // 初始化每个阶段都包一层：任何一处坏了，后面的仍然要跑，
+      // 不能因为一个次要功能把整个页面拖死。
+      try { wireTheme(); } catch (e) { __showFatal('wireTheme: ' + e.message); }
+      try { wireDialogs(); } catch (e) { __showFatal('wireDialogs: ' + e.message); }
+
+      // 屏幕切换：和 lan_voice 的实际路由一致，参数换了就换屏
+      const q = new URLSearchParams(location.search);
+      const screens = ['remote', 'records', 'devices', 'settings'];
+      const screen = screens.includes(q.get('screen')) ? q.get('screen') : 'remote';
+      __bootStage('params');
+      document.querySelectorAll('.screen').forEach((s) => (s.hidden = s.id !== screen));
+      const __tabEl = document.querySelector(`[data-tab="${screen}"]`);
+      if (__tabEl) __tabEl.setAttribute('aria-current', 'page');
+
+      // 筛选块：一次只有一个是「当前」。只作用于记录屏的筛选组，
+      // 不是全页所有 [aria-pressed]（那样会误伤以后别处的开关块）。
+      __bootStage('screens-ok');
+      const filters = Array.from(document.querySelectorAll('[data-filter]'));
+      filters.forEach((c) =>
+        c.addEventListener('click', () => {
+          filters.forEach((x) => x.setAttribute('aria-pressed', String(x === c)));
+          recFilter = c.dataset.filter;
+          renderRecords();
+        }),
+      );
+
+
+      // ---- 真实数据层 ----
+      // 页面来源决定 WS 协议：https → wss(8766)；http（桌面窗口）→ 明文 ws(8770)。
+      // WebView2 不信任自签证书，所以桌面窗口必须走明文端口。
+      __bootStage('consts');
+      const H = document.documentElement;
+      const TOKEN = new URLSearchParams(location.search).get('t') || H.dataset.token || '';
+      const WS_PORT = location.protocol === 'https:' ? (H.dataset.wsPort || 8766) : (H.dataset.wsPlainPort || 8770);
+      const API_BASE = location.protocol === 'https:' ? location.origin : ('http://' + location.hostname + ':' + (H.dataset.httpPort || 8765));
+
+      // ---- 公共：带口令的 fetch ----
+      // 所有接口都要 ?t=，并带 Cookie（登录后服务端会种 lan_token）。
+      // 失败一律不抛、返回 null，由调用方保持上次显示（不白屏）。
+      async function api(path) {
+        const sep = path.includes('?') ? '&' : '?';
+        const url = API_BASE + path + (TOKEN ? sep + 't=' + encodeURIComponent(TOKEN) : '');
+        try {
+          const r = await fetch(url, { credentials: 'include' });
+          if (!r.ok) return null;
+          const d = await r.json();
+          // 服务端统一包成 {ok,value,...}；兼容裸对象
+          return d && typeof d === 'object' && 'value' in d ? d.value : d;
+        } catch (e) {
+          return null;
+        }
+      }
+      async function apiPost(path, body) {
+        const sep = path.includes('?') ? '&' : '?';
+        const url = API_BASE + path + (TOKEN ? sep + 't=' + encodeURIComponent(TOKEN) : '');
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          let d = null;
+          try { d = await r.json(); } catch (_) { d = null; }
+          return { httpOk: r.ok, status: r.status, body: unwrapPost(d) };
+        } catch (e) {
+          return { httpOk: false, status: 0, body: null, netError: true };
+        }
+      }
+
+      // POST /api/ui/settings 回来是两层包装：
+      //   {ok, value:{ok, value, error, code, detail:{effect,...}}, error, code, detail}
+      // 这里摊平成一层：{ok, effect, error, code, detail}，前端就不用层层挖了。
+      function unwrapPost(d) {
+        if (!d || typeof d !== 'object') return null;
+        const inner = (d.value && typeof d.value === 'object') ? d.value : d;
+        const detail = (inner.detail && typeof inner.detail === 'object') ? inner.detail : {};
+        return {
+          ok: inner.ok !== undefined ? !!inner.ok : !!d.ok,
+          effect: detail.effect || inner.effect || d.effect || '',
+          error: inner.error || d.error || '',
+          code: inner.code || d.code || '',
+          detail: detail,
+          raw: d,
+        };
+      }
+
+      // 安全建节点：只用 textContent，绝不拼 HTML（指令里可能带 < > &）
+      function el(tag, cls, text) {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text !== undefined && text !== null) n.textContent = String(text);
+        return n;
+      }
+
+      const talk = document.getElementById('talk');
+      const main = document.getElementById('talk-main');
+      const hint = document.getElementById('talk-hint');
+      const micRead = document.getElementById('mic-read');
+      const bar = document.querySelector('.mic .ef-progress');
+      const result = document.getElementById('result');
+      const link = document.getElementById('link');
+
+      let recording = false;
+      let ws = null;
+      let wsReady = false;
+      let audioCtx = null, mediaStream = null, proc = null;
+      let buffers = [];
+      let sampleRate = 48000;
+      let recStart = 0;
+
+      const setLevel = (p) => {
+        bar.classList.remove('is-unknown');
+        bar.style.setProperty('--p', String(p));
+        bar.setAttribute('aria-valuenow', String(Math.round(p * 100)));
+        micRead.textContent = '输入电平 ' + String(Math.round(p * 100)).padStart(2, '0') + '%';
+      };
+      const setRecognizing = () => {
+        bar.style.setProperty('--p', '0');
+        bar.classList.add('is-unknown');
+        bar.removeAttribute('aria-valuenow');
+        micRead.textContent = '识别中 │ ——';
+      };
+      const setOffline = () => {
+        bar.style.setProperty('--p', '0');
+        bar.classList.remove('is-unknown');
+        micRead.textContent = '未连接 │ 不能录音';
+        talk.disabled = true;
+        hint.textContent = '连接断开，3 秒后重连';
+      };
+
+      // 把服务端 message 拆成「结果 │ 识别 x.x s │ 执行 x.x s」
+      // 服务端格式："已打开记事本（识别 1.20s，执行 0.35s）"
+      function renderResult(ok, text, message) {
+        let body = message || '';
+        let rec = '', run = '';
+        const m = body.match(/（识别\s*([\d.]+)\s*s，执行\s*([\d.]+)\s*s）/);
+        if (m) {
+          rec = m[1];
+          run = m[2];
+          body = body.replace(m[0], '').trim();
+        }
+        const flag = ok ? '已执行' : '没听清';
+        const line = (text ? text + ' │ ' : '') + (body || (ok ? '' : '再说一次，慢一点'));
+        const now = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        result.innerHTML =
+          '<span class="flag">' + flag + '</span>' +
+          '<span class="line">' + line.replace(/</g, '&lt;') + '</span>' +
+          '<div class="meta">' +
+          (rec ? '<span class="ef-field">识别 ' + rec + ' s</span>' : '') +
+          (run ? '<span class="ef-field">执行 ' + run + ' s</span>' : '') +
+          '<span class="ef-field">' + now + '</span></div>';
+        result.setAttribute('aria-live', 'polite');
+      }
+
+      // ---- WebSocket ----
+      function wsUrl() {
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        return proto + '//' + location.hostname + ':' + WS_PORT + '/ws' + (TOKEN ? '?t=' + encodeURIComponent(TOKEN) : '');
+      }
+      function connect() {
+        try { ws = new WebSocket(wsUrl()); } catch (e) { setTimeout(connect, 3000); return; }
+        ws.binaryType = 'arraybuffer';
+        ws.onopen = () => {
+          wsReady = true;
+          talk.disabled = false;
+          hint.textContent = '松开结束 │ 最长 15 秒';
+          if (link) link.querySelector('.ef-state')?.classList.remove('is-draft');
+          refreshStatus();
+        };
+        ws.onclose = () => {
+          wsReady = false;
+          setOffline();
+          setTimeout(connect, 3000);
+        };
+        ws.onerror = () => { wsReady = false; };
+        ws.onmessage = (ev) => {
+          if (typeof ev.data !== 'string') return;
+          let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
+          if (m.type === 'result') {
+            renderResult(m.ok, m.text, m.message);
+            setLevel(0);
+            micRead.textContent = '待命 │ 未录音';
+            hint.textContent = '松开结束 │ 最长 15 秒';
+            talk.disabled = false;
+            main.textContent = '按住说话';
+            talk.classList.remove('is-recording');
+            refreshStatus();
+          } else if (m.type === 'auth_failed') {
+            hint.textContent = '口令无效，请重新登录';
+            talk.disabled = true;
+          }
+        };
+      }
+
+      // ---- 状态行 / 最近三条（真实数据）----
+      async function refreshStatus() {
+        // 用统一的 api()：自动带 ?t= 与 Cookie，失败返回 null（保持旧值）
+        const v = await api('/api/status');
+        if (v) {
+          if (link) {
+            const stCh = link.querySelector('.ef-state');
+            if (stCh) {                       // 通 = 实线章
+              stCh.textContent = '已连接';
+              stCh.classList.remove('is-draft');
+            }
+            const st = link.querySelector('.ef-field');
+            if (st) st.textContent = location.hostname + ':' + (H.dataset.httpPort || 8765);
+          }
+          // 状态行第三格：真实的「应用/剧本」计数
+          const fields = link ? link.querySelectorAll('.ef-field') : [];
+          if (fields && fields.length >= 2 && typeof v.apps === 'number') {
+            fields[1].textContent = v.apps + ' 应用 │ ' + (v.playbooks || 0) + ' 剧本';
+          }
+        }
+
+        const p = await api('/ping');
+        if (!p) return;
+        // 「最近」三条：真实渲染 + 空状态。原来这里是三行写死的假记录。
+        const recent = document.getElementById('recent-list');
+        const recentEmpty = document.getElementById('recent-empty');
+        if (recent && recentEmpty) {
+          const rows = Array.isArray(p.log) ? p.log.slice(-3).reverse() : [];
+          if (!rows.length) {
+            recent.textContent = '';
+            recent.hidden = true;
+            recentEmpty.hidden = false;
+          } else {
+            recent.hidden = false;
+            recentEmpty.hidden = true;
+            recent.textContent = '';
+            rows.forEach((row) => {
+              const t = Array.isArray(row) ? (row[0] || '') : (row.time || '');
+              const txt = Array.isArray(row) ? (row[1] || '') : (row.text || '');
+              const ok = Array.isArray(row) ? row[2] : row.ok;
+              const li = el('li');
+              li.appendChild(el('span', null, hm(t) + ' │ ' + txt));
+              li.appendChild(el('span', 'ef-field', ok ? '已执行' : '未执行'));
+              recent.appendChild(li);
+            });
+          }
+        }
+      }
+
+      // ---- 真实录音 ----
+      async function ensureMic() {
+        if (mediaStream) return true;
+        try {
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          sampleRate = audioCtx.sampleRate;
+          const src = audioCtx.createMediaStreamSource(mediaStream);
+          proc = audioCtx.createScriptProcessor(4096, 1, 1);
+          proc.onaudioprocess = (ev) => {
+            const inp = ev.inputBuffer.getChannelData(0);
+            let sum = 0;
+            for (let k = 0; k < inp.length; k++) sum += inp[k] * inp[k];
+            const rms = Math.sqrt(sum / inp.length);
+            if (recording) {
+              setLevel(Math.min(1, rms * 6));
+              const c = new Int16Array(inp.length);
+              for (let k = 0; k < inp.length; k++) {
+                const x = Math.max(-1, Math.min(1, inp[k]));
+                c[k] = x < 0 ? x * 0x8000 : x * 0x7FFF;
+              }
+              buffers.push(c);
+            }
+          };
+          src.connect(proc);
+          proc.connect(audioCtx.destination);
+          return true;
+        } catch (err) {
+          hint.textContent = '麦克风不可用 │ ' + (err && err.name ? err.name : '');
+          return false;
+        }
+      }
+
+      async function startRec() {
+        if (recording || !wsReady) return;
+        const ok = await ensureMic();
+        if (!ok) return;
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        buffers = [];
+        recording = true;
+        recStart = Date.now();
+        talk.classList.add('is-recording');
+        talk.disabled = true;                 // 录音中不允许再按
+        main.textContent = '松开结束';
+        hint.textContent = '录音中 │ 最长 15 秒';
+      }
+
+      function stopRec() {
+        if (!recording) return;
+        recording = false;
+        const secs = Math.max(0.1, (Date.now() - recStart) / 1000);
+        talk.classList.remove('is-recording');
+        main.textContent = '按住说话';
+        hint.textContent = '已发送，等待识别';
+        setRecognizing();
+
+        const total = buffers.reduce(function (s, b) { return s + b.length; }, 0);
+        if (!total) {
+          hint.textContent = '没录到声音';
+          setLevel(0);
+          micRead.textContent = '待命 │ 未录音';
+          talk.disabled = false;
+          return;
+        }
+        const merged = new Int16Array(total);
+        let off = 0;
+        for (const b of buffers) { merged.set(b, off); off += b.length; }
+        buffers = [];
+        const bytes = new Uint8Array(merged.buffer);
+
+        try {
+          ws.send(JSON.stringify({ type: 'start', sr: sampleRate, len: bytes.length }));
+          const CHUNK = 16384;
+          for (let i2 = 0; i2 < bytes.length; i2 += CHUNK) ws.send(bytes.slice(i2, i2 + CHUNK));
+          ws.send(JSON.stringify({ type: 'end' }));
+          toast('已发送 ' + secs.toFixed(1) + ' 秒录音，等待识别');
+        } catch (e) {
+          setLevel(0);
+          hint.textContent = '发送失败，连接可能断了';
+          talk.disabled = false;
+        }
+      }
+
+      talk.addEventListener('pointerdown', (e) => { e.preventDefault(); startRec(); });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+        talk.addEventListener(ev, (e) => { e.preventDefault(); stopRec(); }),
+      );
+      talk.addEventListener('keydown', (e) => {
+        if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) { e.preventDefault(); startRec(); }
+      });
+      talk.addEventListener('keyup', (e) => {
+        if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); stopRec(); }
+      });
+
+      // 快捷指令：真实走 POST /api/text
+      document.querySelectorAll('[data-cmd]').forEach((b) =>
+        b.addEventListener('click', async () => {
+          const cmd = b.dataset.cmd;
+          toast('已发送「' + cmd + '」');
+          const t0 = Date.now();
+          try {
+            const r = await fetch(API_BASE + '/api/text', {
+              method: 'POST', credentials: 'include',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: cmd }),
+            });
+            const d = await r.json();
+            const dt = ((Date.now() - t0) / 1000).toFixed(1);
+            const v = d.value || d;
+            renderResult(!!v.ok, cmd, (v.message || v.error || '') + '（执行 ' + dt + 's）');
+          } catch (e) {
+            result.innerHTML = '<span class="flag">没发出去</span><span class="line">连接断了，这条指令没有送到电脑</span>';
+          }
+        }),
+      );
+
+      // 兜底：每 5 秒刷一次真实状态（WS 断了也能看到数值）
+      setInterval(refreshStatus, 5000);
+
+      // ================= 记录屏 =================
+      // 数据源：GET /api/ui/history → [{time, text, matched, ok, message}]
+      // 字段里**没有耗时**（message 目前为空），所以耗时那一格不渲染——
+      // 规范要求「耗时只能来自数据，没有就不显示」，不能自己算。
+      let recRows = [];
+      let recFilter = 'all';
+
+      // 从服务端给的时间串里取「月份」；取不到就不显示眉标（宁缺毋滥）
+      function monthOf(rows) {
+        for (const r of rows) {
+          const m = String(r.time || '').match(/(\d{4})[-/.年](\d{1,2})/);
+          if (m) return m[1] + '.' + m[2].padStart(2, '0');
+        }
+        return '';
+      }
+      // 时间串 → HH:MM。服务端可能给 "18:06:41" 或 "2026-12-08 18:06:41"
+      function hm(t) {
+        const m = String(t || '').match(/(\d{1,2}):(\d{2})/);
+        return m ? m[1].padStart(2, '0') + ':' + m[2] : String(t || '');
+      }
+      // 从 message 里拆真实耗时（服务端格式「（识别 1.20s，执行 0.35s）」）。
+      // 拆不出来就返回空串，那一格不渲染。
+      function costOf(message) {
+        const m = String(message || '').match(/执行\s*([\d.]+)\s*s/);
+        return m ? m[1] : '';
+      }
+
+      function renderRecords() {
+        const rowsEl = document.getElementById('rows');
+        const emptyEl = document.getElementById('rec-empty');
+        if (!rowsEl) return;
+
+        const kw = (document.getElementById('rec-q')?.value || '').trim().toLowerCase();
+        const shown = recRows.filter((r) => {
+          if (recFilter === 'ok' && !r.ok) return false;
+          if (recFilter === 'fail' && r.ok) return false;
+          if (kw && !String(r.text || '').toLowerCase().includes(kw)) return false;
+          return true;
+        });
+
+        // 计数：全部 / 已执行 / 未执行（真实计数，不是样张数字）
+        const nAll = recRows.length;
+        const nOk = recRows.filter((r) => r.ok).length;
+        const setN = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+        setN('n-all', nAll);
+        setN('n-ok', nOk);
+        setN('n-fail', nAll - nOk);
+
+        // 月份眉标：从记录里真实取
+        const mon = monthOf(recRows);
+        const monEl = document.getElementById('rec-month');
+        if (monEl) {
+          monEl.textContent = mon;
+          monEl.hidden = !mon;
+        }
+
+        rowsEl.textContent = '';
+        if (!recRows.length) {
+          // 完全没有记录 → 整句空状态
+          if (emptyEl) emptyEl.hidden = false;
+          return;
+        }
+        if (emptyEl) emptyEl.hidden = true;
+        if (!shown.length) {
+          // 有记录但被筛/搜空了 → 也是空状态，但文案要说清是「筛掉了」
+          const li = el('li');
+          const d = el('div', 'empty');
+          d.appendChild(el('p', null, '没有符合条件的记录。换个筛选或清空搜索再看看。'));
+          li.appendChild(d);
+          rowsEl.appendChild(li);
+          return;
+        }
+
+        // 编号按「原始顺序」（最新在最前）算，和筛选无关，编号要稳定
+        const total = recRows.length;
+        shown.forEach((r, i) => {
+          const li = el('li');
+          // 记录行是**可点的**（点一下重新执行这条指令），所以用 <button>
+          // 而不是空链接：按钮天生键盘可达（Enter/Space），也不需要 role 声明。
+          // 原先是空链接元素，点了只会在地址栏尾加个 #，什么都没发生。
+          const a = el('button', 'ef-record ef-in-come');
+          a.type = 'button';
+          a.style.setProperty('--i', String(i));
+          a.setAttribute('aria-label', '再执行：' + (r.text || '（没有文字）'));
+          // No.024：总条数 - 下标（越新编号越大）
+          const idx = total - recRows.indexOf(r);
+          a.appendChild(el('span', 'ef-tag', 'No.' + String(idx).padStart(3, '0')));
+          a.appendChild(el('time', 'ef-field', hm(r.time)));
+          const name = el('span', 'name ef-read', r.text || '（没有文字）');
+          if (!r.ok) name.appendChild(el('span', 'ef-state is-alert', '未执行'));
+          a.appendChild(name);
+          const cost = costOf(r.message);
+          if (cost) a.appendChild(el('span', 'ef-field', cost + ' s'));
+          // 没文字的记录点了也没东西可发 → 禁掉并说明，不留假按钮
+          const cmd = String(r.text || '').trim();
+          if (cmd) {
+            a.addEventListener('click', () => rerunRecord(a, cmd));
+          } else {
+            a.disabled = true;
+            a.setAttribute('aria-disabled', 'true');
+          }
+          li.appendChild(a);
+          rowsEl.appendChild(li);
+        });
+      }
+
+      // 记录行点击 = 再执行这条原始指令
+      async function rerunRecord(node, text) {
+        if (node.disabled) return;
+        node.setAttribute('aria-busy', 'true');
+        node.disabled = true;
+        toast('已发送「' + text + '」');
+        const t0 = Date.now();
+        try {
+          const r = await fetch(API_BASE + '/api/text' + (TOKEN ? '?t=' + encodeURIComponent(TOKEN) : ''), {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: text }),
+          });
+          const d = await r.json();
+          const dt = ((Date.now() - t0) / 1000).toFixed(1);
+          const v = d.value || d;
+          const ok = !!(v && v.ok);
+          toast(ok ? '已执行：' + text : '没执行：' + ((v && (v.error || v.code)) || '服务端拒绝了'));
+          // 刷新列表，让刚执行的这条以新记录的形式出现在最上面
+          await refreshRecords();
+        } catch (e) {
+          toast('没发出去，连接可能断了');
+        } finally {
+          node.removeAttribute('aria-busy');
+          node.disabled = false;
+        }
+      }
+
+      async function refreshRecords() {
+        const d = await api('/api/ui/history?limit=50');
+        if (d === null) return;            // 拿不到 → 保持上次显示
+        let rows = Array.isArray(d) ? d : (Array.isArray(d.value) ? d.value : []);
+        recRows = rows.map((r) => ({
+          time: r.time || '',
+          text: r.text || '',
+          ok: !!r.ok,
+          message: r.message || '',
+        }));
+        renderRecords();
+      }
+
+      document.getElementById('rec-q')?.addEventListener('input', renderRecords);
+
+      // ================= 设备屏 =================
+      // 通道：WS 连接状态是前端自己知道的（wsReady）；
+      //       文字接口看 /api/status 是否可达；
+      //       ESP32 桥未接 → 永远虚线「等待配对」；
+      //       HA 看 /api/ui/settings 里 ha_url 有没有值。
+      // 能力：/api/caps 只返回真正可执行的；没接执行器的占位不会出现在里面 → 写死「待接通」。
+      function setState(key, text, draft) {
+        const n = document.querySelector('[data-state="' + key + '"]');
+        if (!n) return;
+        n.textContent = text;
+        n.classList.toggle('is-draft', !!draft);   // 实线=生效，虚线=待接
+      }
+
+      async function refreshDevices() {
+        // --- 通道 ---
+        setState('ws', wsReady ? '已连接 │ 1 台在线' : '未连接', !wsReady);
+
+        const st = await api('/api/status');
+        if (st === null) {
+          setState('text', '未连接', true);
+        } else {
+          setState('text', '就绪', false);          // /api/text 已实现
+        }
+
+        // HA：ha_url 不在 settings 的 schema 里（它属于 voicecore.homeassistant 的配置），
+        // 所以这里只能读到 settings.values 里有没有这个键；没有就是未配置。
+        const setMod = await api('/api/ui/settings');
+        const vals = (setMod && setMod.values) || null;
+        if (!setMod || !vals) {
+          setState('ha', '读取中', true);
+        } else {
+          const haVal = vals['ha_url'] || '';
+          setState('ha', haVal ? '已配置' : '未配置', !haVal);
+        }
+
+        // --- 能力 ---
+        const caps = await api('/api/caps');
+        if (Array.isArray(caps)) {
+          const vol = caps.find((c) => c && c.name === '音量');
+          if (vol && vol.executable !== false && typeof vol.value === 'number') {
+            const lim = typeof vol.limit === 'number' ? vol.limit : '';
+            setState('vol', '生效 │ ' + vol.value + (lim !== '' ? ' / ' + lim : ''), false);
+            // 顺带把说明文字里的数值也换成真实的
+            const li = document.querySelector('[data-state="vol"]')?.closest('li');
+            const small = li?.querySelector('small');
+            if (small) small.textContent = 'Windows 系统音量 │ ' + vol.value + ' / ' + lim;
+          } else {
+            setState('vol', '待接通', true);
+          }
+        } else {
+          setState('vol', '读取中', true);   // 拿不到 → 虚线，不假装生效
+        }
+      }
+
+      // ================= 设置屏 =================
+      // 服务器：真实 location.hostname + 注入的 http 端口
+      // 口令：只读展示，绝不把口令写进 DOM 文本
+      // 麦克风：读 settings 的 mic.mode（system/name/index），改了走 POST
+      // 白名单：schema 里没有独立项 → 用 net.free_text 的反向表达（只读，标「暂不支持」）
+      // 提示音：schema 里没有 → 标「暂不支持」并禁用
+      // 常亮：纯前端 wakeLock
+      let setSchema = null;
+
+      function fillServerLine() {
+        const srv = document.getElementById('srv');
+        if (!srv) return;
+        const port = H.dataset.httpPort || (location.protocol === 'https:' ? 8765 : 8769);
+        srv.value = location.hostname + ':' + port;
+      }
+
+      function applyMicMode(mode) {
+        const seg = document.getElementById('mic-seg');
+        if (!seg) return;
+        seg.querySelectorAll('input[name="mic"]').forEach((inp) => {
+          inp.checked = inp.value === mode;
+          inp.disabled = false;
+        });
+        const note = document.getElementById('mic-note');
+        if (note) {
+          note.textContent = mode === 'system'
+            ? '跟随系统默认设备（换麦克风/插拔自动生效）。'
+            : (mode === 'name' ? '按设备名匹配。' : '按设备编号匹配——编号会随插拔重排，不推荐。');
+        }
+      }
+
+      async function refreshSettings() {
+        __bootStage('init-done');
+      fillServerLine();
+
+        const mod = await api('/api/ui/settings');
+        if (!mod || !mod.available) {
+          // 后端没提供设置接口 → 所有可编项禁用，明确说「未连接」
+          const note = document.getElementById('save-note');
+          if (note) note.textContent = '电脑上的设置接口未就绪，这里暂时只能看。';
+          return;
+        }
+        setSchema = mod.schema || [];
+        const vals = mod.values || {};
+
+        // --- 麦克风 ---
+        const micMode = vals['mic.mode'];
+        if (typeof micMode === 'string') {
+          applyMicMode(micMode);
+        } else {
+          document.querySelectorAll('#mic-seg input').forEach((i) => (i.disabled = true));
+          const note = document.getElementById('mic-note');
+          if (note) note.textContent = '读不到麦克风设置。';
+        }
+
+        // --- 白名单：找 schema 里最接近的项 ---
+        const wlKey = (setSchema.find((s) => s.key === 'net.whitelist')
+                    || setSchema.find((s) => s.key === 'net.free_text') || {}).key;
+        const wl = document.getElementById('sw-whitelist');
+        const wlNote = document.getElementById('wl-note');
+        if (wl) {
+          if (wlKey && setSchema.some((s) => s.key === wlKey)) {
+            const item = setSchema.find((s) => s.key === wlKey);
+            if (wlKey === 'net.free_text') {
+              // 白名单 = 关闭 free_text。只读项，不能从手机改。
+              wl.checked = vals['net.free_text'] === false;
+              wl.disabled = true;
+              if (wlNote) wlNote.textContent = '由电脑上的配置决定（net.free_text），手机上暂不能改。';
+            } else {
+              wl.checked = !!vals[wlKey];
+              wl.disabled = !!(item && item.readonly);
+              if (wlNote) wlNote.textContent = item?.help || '';
+            }
+          } else {
+            wl.disabled = true;
+            if (wlNote) wlNote.textContent = '当前配置里没有这一项，暂不支持在手机上改。';
+          }
+        }
+
+        // --- 提示音：schema 里没有 → 暂不支持（不假装能开） ---
+        const beep = document.getElementById('sw-beep');
+        if (beep) {
+          const beepItem = setSchema.find((s) => /beep|sound|tone/i.test(s.key));
+          if (beepItem) {
+            beep.disabled = !!beepItem.readonly;
+            beep.checked = !!vals[beepItem.key];
+          } else {
+            beep.disabled = true;
+            beep.checked = false;
+            const small = beep.closest('label')?.querySelector('small');
+            if (small) small.textContent = '当前配置里没有这一项，暂不支持。';
+          }
+        }
+
+        // --- 换口令按钮：schema 里真有可写的 net.token 才启用 ---
+        applyTokenButtonState();
+      }
+
+      // ================= 用户规则 =================
+      // 一条规则 = 一句说法（say）+ 一串动作（actions，按勾选顺序执行）。
+      // 数据全在 GET/POST/DELETE /api/ui/rules，前端只负责画和收集。
+      //
+      // 动作的 9 种类型与分组固定（和后端 GROUP_OF 一致）；
+      // 分组顺序也固定，不按字典序乱跳。
+      const RULE_GROUPS = [
+        {
+          name: '打开',
+          items: [
+            { type: 'open_url', label: '打开网页', fields: [{ key: 'url', label: '网址', ph: 'https://…' }] },
+            { type: 'open_app', label: '启动程序', fields: [{ key: 'app', label: '程序名或别名', ph: '记事本' }] },
+            { type: 'open_folder', label: '打开文件夹', fields: [{ key: 'path', label: '文件夹路径', ph: 'C:\\Users' }] },
+            // 第 10 种动作：打开文件（按完整路径拉起，文件浏览器或手贴都行）
+            { type: 'open_file', label: '打开文件', fields: [
+              { key: 'path', label: '文件', ph: 'D:\\工具\\剪映.exe', browse: true,
+                hint: '在文件浏览器里点选，或直接粘贴路径' },
+            ] },
+          ],
+        },
+        {
+          name: '搜索',
+          items: [
+            { type: 'search', label: '在网站上搜索', fields: [
+              { key: 'site', label: '网站', ph: '看B站' },
+              { key: 'query', label: '关键词', ph: '周杰伦' },
+              { key: 'category', label: '分类（可空）', ph: '视频' },
+            ] },
+          ],
+        },
+        {
+          name: '控制',
+          items: [
+            { type: 'capability', label: '调能力', fields: [
+              { key: 'capability', label: '能力', ph: '音量' },
+              { key: 'op', label: '怎么做', ph: 'increase', select: [['set', '设为'], ['increase', '调大'], ['decrease', '调小']] },
+              { key: 'amount', label: '数量', ph: '10', numeric: true },
+            ] },
+            { type: 'key', label: '按键', fields: [
+              { key: 'keys', label: '组合键', ph: '^s' },
+              { key: 'window', label: '窗口（可空）', ph: '' },
+            ] },
+            { type: 'input', label: '输入文字', fields: [
+              { key: 'text', label: '文字', ph: '你好' },
+              { key: 'window', label: '窗口（可空）', ph: '' },
+            ] },
+          ],
+        },
+        {
+          name: '剧本',
+          items: [
+            { type: 'playbook', label: '运行剧本', fields: [{ key: 'name', label: '剧本', ph: '截图' }] },
+          ],
+        },
+        {
+          name: '提醒',
+          items: [
+            { type: 'notify', label: '弹通知', fields: [{ key: 'text', label: '文字', ph: '完成了' }] },
+          ],
+        },
+      ];
+
+      const RULE_ITEM = {};
+      RULE_GROUPS.forEach((g) => g.items.forEach((it) => { RULE_ITEM[it.type] = it; }));
+
+      let rulesData = null;      // 最近一次 GET /api/ui/rules 的结果
+      let ruleDraft = null;      // 正在编辑的规则（null = 列表视图）
+      let ruleOrder = [];        // 勾选的 type，顺序 = 执行顺序
+
+      const $ = (id) => document.getElementById(id);
+
+      function ruleEsc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+          { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+        ));
+      }
+
+      // ---- 四组：打开 / 搜索 / 剧本 / 我的规则 ----
+      // 先让人看到「现在认识哪些话」，点一行才看细节。
+      // 每组默认展开前 3 条，多的收在「展开剩下 N 个」后面。
+      const PER_GROUP = 3;
+      const openRows = new Set();     // 已展开的行 key（可多开）
+      const groupShown = {};          // 每组当前显示条数上限
+
+      let knownApps = null;           // GET /api/ui/apps
+      let knownBooks = null;          // GET /api/ui/playbooks
+
+      
+      function orDash(v) {
+        return (v === null || v === undefined || v === '') ? '—' : String(v);
+      }
+
+      // 应用的一行摘要（──→ 后面那半句）
+      function appTarget(a) {
+        const L = a.launch || {};
+        if (L.type === 'exe') return '启动 ' + (a.process || baseName(L.value));
+        if (L.type === 'url') return '打开 ' + prettyUrl(L.value);
+        if (L.type === 'uri') return '打开 ' + L.value;
+        return L.value ? '打开 ' + L.value : '—';
+      }
+      function baseName(p) {
+        const s = String(p || '');
+        const i = s.lastIndexOf('\\');
+        return i >= 0 ? s.slice(i + 1) : s;
+      }
+      function prettyUrl(u) {
+        return String(u || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+      }
+
+      // 搜索行的摘要：站点名 + 搜索
+      function searchTarget(a) {
+        const s = a.search_detail || {};
+        const name = String(a.name || '').replace(/^看/, '');
+        const host = prettyUrl(s.url || '').split('/')[0];
+        return (name || host || '站内') + '搜索';
+      }
+
+      // 剧本的一行摘要：把步骤压成「A + B」，最多两项
+      function bookTarget(b) {
+        const names = [];
+        (b.step_list || []).forEach((s) => {
+          const t = stepTarget(s);
+          if (t && names.indexOf(t) < 0) names.push(t);
+        });
+        if (!names.length) return b.steps + ' 步';
+        if (names.length <= 2) return names.join(' + ');
+        return names.slice(0, 2).join(' + ') + ' + ' + (names.length - 2);
+      }
+      function stepTarget(s) {
+        const a = s.action;
+        if (a === 'key') return s.keys || '按键';
+        if (a === 'notify') return '提示';
+        if (a === 'open_app') return '打开 ' + (s.app || '程序');
+        if (a === 'input') return '输入';
+        if (a === 'click' || a === 'ocr_click') return '点击 ' + (s.target || '');
+        if (a === 'wait') return '等待';
+        if (a === 'wait_for') return '等 ' + (s.target || '窗口');
+        if (a === 'set_volume') return '调音量';
+        return a || '?';
+      }
+
+      // 自定义规则的一行摘要：动作的前两个
+      function ruleTarget(r) {
+        const labels = (r.action_views || []).map((v) => v.label).filter(Boolean);
+        if (!labels.length) return '—';
+        if (labels.length === 1) return labels[0];
+        return labels[0] + ' + ' + (labels.length > 2 ? (labels.length - 1) + ' 项' : labels[1]);
+      }
+
+      // 通用的「可点行」：点一下切换展开，可多开
+      function rowHtml(key, name, badge, target, mine, off) {
+        const cls = 'known-row' + (mine ? ' is-mine' : '') + (off ? ' is-off' : '');
+        // 内置 = 实线章；自定义 = 黄块章（黄底墨字，符合规范）
+        const badgeHtml = mine
+          ? '<span class="ef-state is-alert">' + ruleEsc(badge) + '</span>'
+          : '<span class="ef-state">' + ruleEsc(badge) + '</span>';
+        return '<button type="button" class="' + cls + '" data-row="' + ruleEsc(key) +
+          '" aria-expanded="' + (openRows.has(key) ? 'true' : 'false') + '">' +
+          '<span class="who"><span class="nm">' + ruleEsc(name) + '</span>' + badgeHtml + '</span>' +
+          '<span class="to"><span class="arrow">──→</span>' + ruleEsc(target) + '</span>' +
+          '</button>';
+      }
+
+      // 详情里的一行「字段名 值」
+      function kv(label, valueHtml) {
+        return '<div class="kv"><dt>' + ruleEsc(label) + '</dt><dd>' + valueHtml + '</dd></div>';
+      }
+
+      function appDetail(a) {
+        const L = a.launch || {};
+        const rows = [];
+        rows.push(kv('别名', ruleEsc((a.aliases || []).join(' / ') || '—')));
+        const kind = L.type === 'exe' ? '程序' : (L.type === 'url' ? '网页' : (L.type === 'uri' ? '系统入口' : orDash(L.type)));
+        rows.push(kv('启动方式', ruleEsc(kind)));
+        rows.push(kv('路径', '<span class="ef-field">' + ruleEsc(orDash(L.value)) + '</span>'));
+        if (a.process) rows.push(kv('进程', '<span class="ef-field">' + ruleEsc(a.process) + '</span>'));
+        rows.push(kv('超时', '<span class="ef-field">' + ruleEsc(orDash(a.timeout)) + ' 秒</span>'));
+        rows.push('<div class="acts"><button class="ef-btn small" type="button" data-try="' +
+          ruleEsc(a.name) + '">试一下</button></div>');
+        return rows.join('');
+      }
+
+      function searchDetail(a) {
+        const s = a.search_detail || {};
+        const cats = (s.categories || []);
+        const rows = [];
+        rows.push(kv('别名', ruleEsc((s.aliases || []).join(' / ') || '—')));
+        rows.push(kv('分类', ruleEsc(['全站'].concat(cats).join(' / '))));
+        rows.push(kv('地址', '<span class="ef-field">' + ruleEsc(orDash(s.url)) + '</span>'));
+        // 试一下：用真实搜索语法发一句
+        const site = a.name;
+        rows.push('<div class="acts"><button class="ef-btn small" type="button" data-try="' +
+          ruleEsc('搜' + site + ' 测试') + '">试一下</button></div>');
+        return rows.join('');
+      }
+
+      function bookDetail(b) {
+        const rows = [];
+        rows.push(kv('触发词', ruleEsc((b.triggers || []).join(' / ') || '—')));
+        const CH = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
+        const steps = (b.step_list || []);
+        if (!steps.length) {
+          rows.push(kv('步骤', '—'));
+        } else {
+          const lis = steps.map((s, k) => {
+            const no = CH[k] || String(k + 1) + '.';
+            const label = s.label || stepTarget(s);
+            return '<div class="st"><span class="no">' + no + '</span><span>' +
+              ruleEsc(label) + '</span></div>';
+          }).join('');
+          rows.push('<div class="kv"><dt>步骤</dt><dd><div class="steps">' + lis + '</div></dd></div>');
+        }
+        rows.push('<div class="acts"><button class="ef-btn small" type="button" data-try="' +
+          ruleEsc((b.triggers || [])[0] || b.name) + '">试一下</button></div>');
+        return rows.join('');
+      }
+
+      function ruleDetail(r) {
+        const rows = [];
+        rows.push(kv('说', ruleEsc((r.say_view && r.say_view.text) || '—')));
+        const acts = (r.action_views || []);
+        const CH = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
+        if (!acts.length) {
+          rows.push(kv('动作', '—'));
+        } else {
+          const lis = acts.map((v, k) =>
+            '<div class="st"><span class="no">' + (CH[k] || (k + 1) + '.') + '</span><span>' +
+            ruleEsc(v.label) + '</span></div>').join('');
+          rows.push('<div class="kv"><dt>动作</dt><dd><div class="steps">' + lis + '</div></dd></div>');
+        }
+        rows.push(kv('优先级', ruleEsc(r.priority === 'last' ? '最后' : '最前')));
+        if (!r.valid && r.error) {
+          rows.push('<div class="bad">这条规则有问题：' + ruleEsc(r.error) + '</div>');
+        }
+        rows.push('<div class="acts">' +
+          '<button class="ef-btn small" type="button" data-edit="' + ruleEsc(r.id) + '">编辑</button>' +
+          '<button class="ef-btn small danger" type="button" data-del="' + ruleEsc(r.id) + '">删除</button>' +
+          '<button class="ef-btn small" type="button" data-try="' +
+          ruleEsc(((r.say_view && r.say_view.items) || [])[0] || r.name) + '">试一下</button>' +
+          '</div>');
+        return rows.join('');
+      }
+
+      // 一组 HTML
+      function groupHtml(gid, title, items, renderRow, renderDetail, count, extraHead) {
+        const shown = groupShown[gid] == null ? PER_GROUP : groupShown[gid];
+        const head = '<h3>' + ruleEsc(title) +
+          ' <span class="cnt">（' + count + '）</span>' +
+          (extraHead || '') + '</h3>';
+
+        if (!items.length) {
+          return '<section class="known-group" data-g="' + gid + '">' + head +
+            (extraHead && extraHead.indexOf('data-new') >= 0
+              ? '<p class="known-empty">还没有自定义规则。加一条之后，你说的每句话和它要做的事都会列在这里。</p>'
+              : '<p class="known-empty">这一类暂时是空的。</p>') +
+            '</section>';
+        }
+
+        let body = '';
+        const visible = items.slice(0, shown);
+        visible.forEach((it) => {
+          body += renderRow(it);
+          if (openRows.has(it._key)) {
+            body += '<div class="known-detail">' + renderDetail(it) + '</div>';
+          }
+        });
+        const rest = items.length - visible.length;
+        if (rest > 0) {
+          body += '<button class="known-more" type="button" data-more="' + gid + '">展开剩下 ' +
+            rest + ' 个 ▾</button>';
+        } else if (groupShown[gid] != null && items.length > PER_GROUP) {
+          body += '<button class="known-more" type="button" data-less="' + gid + '">收起 ▴</button>';
+        }
+
+        return '<section class="known-group" data-g="' + gid + '">' + head + body + '</section>';
+      }
+
+      // ---- 主渲染 ----
+      function renderKnown() {
+        const box = $('known-groups');
+        const cnt = $('rules-count');
+        if (!box) return;
+
+        const apps = knownApps || [];
+        const books = knownBooks || [];
+        const rules = (rulesData && rulesData.rules) || [];
+
+        // 应用出现在「打开」组（全部应用）；配了搜索的**另外**再进「搜索」组。
+        // 两组不是互斥关系：任务示例里「看B站」既在打开组也在搜索组，
+        // 因为它既能被「打开」也能被「搜B站 XX」用 —— 这是真实的两种用法。
+        const openItems = [];
+        const searchItems = [];
+        apps.forEach((a) => {
+          openItems.push(Object.assign({ _key: 'a:' + a.name }, a));
+          if (a.search_detail) {
+            searchItems.push(Object.assign({ _key: 's:' + a.name }, a));
+          }
+        });
+        searchItems.sort((x, y) => x.name.localeCompare(y.name));
+        openItems.sort((x, y) => x.name.localeCompare(y.name));
+
+        const bookItems = books.map((b) => Object.assign({ _key: 'p:' + b.name }, b));
+        const ruleItems = rules.map((r) => Object.assign({ _key: 'r:' + r.id }, r));
+
+        if (cnt) {
+          cnt.textContent = (apps.length + books.length) + ' 内置 │ ' + rules.length + ' 自定义';
+        }
+
+        const missing = (knownApps === null) && (knownBooks === null);
+        const empty = $('known-empty');
+        if (empty) empty.hidden = !missing;
+
+        const searchCount = searchItems.length;
+        const openCount = openItems.length;
+
+        const headNew = '<span class="grow"></span><button class="ef-btn small" type="button" ' +
+          'data-new="1">+ 新建</button>';
+
+        box.innerHTML =
+          groupHtml('open', '打开', openItems,
+                    (a) => rowHtml(a._key, a.name, '内置', appTarget(a), false, false),
+                    appDetail, openCount) +
+          groupHtml('search', '搜索', searchItems,
+                    (a) => rowHtml(a._key, a.name, '内置', searchTarget(a), false, false),
+                    searchDetail, searchCount) +
+          groupHtml('book', '剧本', bookItems,
+                    (b) => rowHtml(b._key, b.name, '内置', bookTarget(b), false, false),
+                    bookDetail, bookItems.length) +
+          groupHtml('mine', '我的规则', ruleItems,
+                    (r) => rowHtml(r._key, r.name, '自定义', ruleTarget(r), true, !r.enabled),
+                    ruleDetail, ruleItems.length, headNew);
+
+        bindKnown();
+      }
+
+      function bindKnown() {
+        const box = $('known-groups');
+        if (!box) return;
+
+        box.querySelectorAll('[data-row]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const k = btn.dataset.row;
+            if (openRows.has(k)) openRows.delete(k);
+            else openRows.add(k);
+            renderKnown();
+          });
+        });
+        box.querySelectorAll('[data-more]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const g = btn.dataset.more;
+            const n = (g === 'open' ? countOpen() : g === 'search' ? countSearch() :
+              g === 'book' ? (knownBooks || []).length : (rulesData && rulesData.rules || []).length);
+            groupShown[g] = n;
+            renderKnown();
+          });
+        });
+        box.querySelectorAll('[data-less]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            groupShown[btn.dataset.less] = PER_GROUP;
+            renderKnown();
+          });
+        });
+        box.querySelectorAll('[data-new]').forEach((btn) => {
+          btn.addEventListener('click', () => openRuleEditor(''));
+        });
+        box.querySelectorAll('[data-edit]').forEach((btn) => {
+          btn.addEventListener('click', () => openRuleEditor(btn.dataset.edit));
+        });
+        box.querySelectorAll('[data-del]').forEach((btn) => {
+          btn.addEventListener('click', () => deleteRule(btn.dataset.del, btn));
+        });
+        box.querySelectorAll('[data-try]').forEach((btn) => {
+          btn.addEventListener('click', () => tryCommand(btn.dataset.try, btn));
+        });
+      }
+
+      function countOpen() {
+        return (knownApps || []).length;      // 打开组 = 全部应用
+      }
+      function countSearch() {
+        return (knownApps || []).filter((a) => !!a.search_detail).length;
+      }
+
+      // 「试一下」：走 POST /api/text（真实执行一次这条指令）
+      async function tryCommand(text, btn) {
+        if (!text || btn.disabled) return;
+        btn.setAttribute('aria-busy', 'true');
+        btn.disabled = true;
+        try {
+          const r = await fetch(API_BASE + '/api/text' + (TOKEN ? '?t=' + encodeURIComponent(TOKEN) : ''), {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: text }),
+          });
+          let d = null;
+          try { d = await r.json(); } catch (_) { d = null; }
+          const v = (d && (d.value || d)) || {};
+          if (r.ok && v.ok) toast('已执行：' + text);
+          else toast('没执行：' + (v.error || v.code || ('服务端返回 ' + r.status)));
+        } catch (e) {
+          toast('没连上电脑');
+        } finally {
+          btn.removeAttribute('aria-busy');
+          btn.disabled = false;
+        }
+      }
+
+      // ---- 拉数据 ----
+      async function refreshRules() {
+        const d = await api('/api/ui/rules');
+        if (d && typeof d === 'object') {
+          rulesData = d;
+        } else {
+          rulesData = { available: false, rules: [], total: 0, enabled: 0,
+                        reason: '没连上电脑' };
+        }
+        if (!ruleDraft) renderKnown();
+      }
+
+      async function refreshKnown() {
+        const [a, b] = await Promise.all([api('/api/ui/apps'), api('/api/ui/playbooks')]);
+        knownApps = Array.isArray(a) ? a : (knownApps || []);
+        knownBooks = Array.isArray(b) ? b : (knownBooks || []);
+        renderKnown();
+      }
+
+      // ---- 编辑视图 ----
+      function openRuleEditor(ruleId) {
+        let rule = null;
+        if (ruleId && rulesData) {
+          rule = (rulesData.rules || []).find((x) => x.id === ruleId) || null;
+        }
+        if (rule) {
+          // 编辑既有：把 actions 转回「按顺序的 type 列表」
+          ruleDraft = {
+            id: rule.id,
+            name: rule.name || '',
+            enabled: !!rule.enabled,
+            priority: rule.priority || 'first',
+            on_error: rule.on_error || 'continue',
+            sayKind: (rule.say_view && rule.say_view.kind) || 'any',
+            sayText: ((rule.say_view && rule.say_view.items) || []).join('、'),
+            values: {},
+          };
+          ruleOrder = [];
+          (rule.actions || []).forEach((a) => {
+            const t = a.type;
+            if (!RULE_ITEM[t]) return;
+            if (ruleOrder.indexOf(t) < 0) ruleOrder.push(t);
+            const vals = {};
+            (RULE_ITEM[t].fields || []).forEach((f) => {
+              vals[f.key] = a[f.key] == null ? '' : String(a[f.key]);
+            });
+            ruleDraft.values[t] = vals;
+          });
+        } else {
+          // 新建
+          ruleDraft = {
+            id: '',
+            name: '',
+            enabled: true,
+            priority: 'first',
+            on_error: 'continue',
+            sayKind: 'any',
+            sayText: '',
+            values: {},
+          };
+          ruleOrder = [];
+        }
+        showEditor();
+      }
+
+      // 编辑表单放进 <dialog>：它是「点新建/编辑才出现」的东西，
+      // 不再挂在设置页当默认内容。用原生 showModal 拿焦点陷阱与 Esc 关闭。
+      function showEditor() {
+        const dlg = $('rule-edit-dialog');
+        $('rule-name').value = ruleDraft.name;
+        $('rule-say-kind').value = ruleDraft.sayKind;
+        $('rule-say').value = ruleDraft.sayText;
+        $('rule-priority').value = ruleDraft.priority;
+        $('rule-on-error').value = ruleDraft.on_error;
+        $('rule-enabled').checked = !!ruleDraft.enabled;
+        const t = $('rule-edit-title');
+        if (t) t.textContent = ruleDraft.id ? '编辑规则' : '新建规则';
+        const err = $('rule-error');
+        if (err) err.hidden = true;
+        updateSayNote();
+        renderActionPicker();
+        if (dlg && !dlg.open) dlg.showModal();
+      }
+
+      function closeEditor() {
+        const dlg = $('rule-edit-dialog');
+        if (dlg && dlg.open) dlg.close();
+        ruleDraft = null;
+        ruleOrder = [];
+        const err = $('rule-error');
+        if (err) err.hidden = true;
+      }
+
+      function updateSayNote() {
+        const k = $('rule-say-kind').value;
+        const note = $('rule-say-note');
+        if (!note) return;
+        note.textContent = ({
+          // 规则匹配（voicecore/rules.py 的 _match_say）对 any 用的是「包含」：
+          // 说出的整句里出现了这个词就算命中。提示里把这点写清楚，
+          // 免得用户以为「2 个字以内的词要整句说」。
+          any: '说出的整句里包含其中任意一个词就会触发。'
+             + '2 个字以内的词需要整句说，超过 2 个字可以说半句。',
+          all: '下面几句都要说到才触发。',
+          prefix: '以其中任意一句开头就触发。',
+          regex: '按正则匹配整句；捕获组可以用 {1} {2} 传给动作。',
+        })[k] || '';
+      }
+
+      // 勾选的项就地展开自己的参数；①②③ 表示执行顺序
+      function renderActionPicker() {
+        const box = $('rule-actions');
+        if (!box) return;
+        box.textContent = '';
+
+        RULE_GROUPS.forEach((g) => {
+          const wrap = document.createElement('div');
+          wrap.className = 'rule-group';
+          const gname = document.createElement('div');
+          gname.className = 'gname';
+          gname.textContent = g.name;
+          wrap.appendChild(gname);
+
+          g.items.forEach((it) => {
+            const picked = ruleOrder.indexOf(it.type) >= 0;
+            const ord = picked ? ruleOrder.indexOf(it.type) + 1 : 0;
+            const ORD_CH = ['', '①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨'];
+
+            const lb = document.createElement('label');
+            lb.className = 'rule-pick';
+
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = picked;
+            cb.setAttribute('aria-label', it.label);
+            cb.addEventListener('change', () => {
+              toggleAction(it.type, cb.checked);
+              renderActionPicker();
+            });
+
+            const ordEl = document.createElement('span');
+            ordEl.className = 'ord';
+            ordEl.textContent = ord ? ORD_CH[ord] || String(ord) : '';
+
+            const tx = document.createElement('span');
+            tx.textContent = it.label;
+
+            lb.append(cb, ordEl, tx);
+            wrap.appendChild(lb);
+
+            // 就地展开：只有勾了才出现
+            if (picked) {
+              const fields = document.createElement('div');
+              fields.className = 'rule-fields';
+              (it.fields || []).forEach((f) => {
+                const fl = document.createElement('label');
+                const fs = document.createElement('span');
+                fs.textContent = f.label;
+                let inp;
+                if (f.select) {
+                  inp = document.createElement('select');
+                  f.select.forEach(([v, t]) => {
+                    const o = document.createElement('option');
+                    o.value = v;
+                    o.textContent = t;
+                    inp.appendChild(o);
+                  });
+                } else {
+                  inp = document.createElement('input');
+                  inp.type = f.numeric ? 'number' : 'text';
+                  if (f.ph) inp.placeholder = f.ph;
+                }
+                inp.value = (ruleDraft.values[it.type] || {})[f.key] || (f.select ? f.select[0][0] : '');
+                inp.addEventListener('input', () => {
+                  ruleDraft.values[it.type] = ruleDraft.values[it.type] || {};
+                  ruleDraft.values[it.type][f.key] = inp.value;
+                });
+                inp.addEventListener('change', () => {
+                  ruleDraft.values[it.type] = ruleDraft.values[it.type] || {};
+                  ruleDraft.values[it.type][f.key] = inp.value;
+                });
+
+                // 带 browse 的字段：输入框旁边挂一个「浏览…」，点了开文件浏览器
+                if (f.browse) {
+                  fl.classList.add('has-browse');
+                  inp.id = 'rule-fld-' + it.type + '-' + f.key;
+                  const row = document.createElement('div');
+                  row.className = 'fld-row';
+                  const btn = document.createElement('button');
+                  btn.type = 'button';
+                  btn.className = 'ef-btn small';
+                  btn.textContent = '浏览…';
+                  btn.addEventListener('click', () => {
+                    rOpenFileBrowser((pickedPath) => {
+                      // 选完把路径写回输入框和草稿
+                      inp.value = pickedPath;
+                      ruleDraft.values[it.type] = ruleDraft.values[it.type] || {};
+                      ruleDraft.values[it.type][f.key] = pickedPath;
+                    });
+                  });
+                  row.append(inp, btn);
+                  fl.append(fs, row);
+                  if (f.hint) {
+                    const hintEl = document.createElement('small');
+                    hintEl.className = 'fld-hint';
+                    hintEl.textContent = f.hint;
+                    fl.appendChild(hintEl);
+                  }
+                } else {
+                  fl.append(fs, inp);
+                }
+                fields.appendChild(fl);
+              });
+              wrap.appendChild(fields);
+            }
+          });
+          box.appendChild(wrap);
+        });
+      }
+
+      // 勾选顺序决定执行顺序
+      function toggleAction(type, on) {
+        const i = ruleOrder.indexOf(type);
+        if (on && i < 0) {
+          ruleOrder.push(type);
+          ruleDraft.values[type] = ruleDraft.values[type] || {};
+        } else if (!on && i >= 0) {
+          ruleOrder.splice(i, 1);
+        }
+      }
+
+      // 把编辑器里的状态收成一条规则对象
+      function collectRule() {
+        const name = $('rule-name').value.trim();
+        const kind = $('rule-say-kind').value;
+        const raw = $('rule-say').value.trim();
+        const parts = raw.split(/[、,\n]/).map((s) => s.trim()).filter(Boolean);
+
+        let say;
+        if (kind === 'regex') {
+          say = { regex: raw };
+        } else {
+          say = {};
+          say[kind] = parts;
+        }
+
+        const actions = ruleOrder.map((t) => {
+          const a = { type: t };
+          const vals = ruleDraft.values[t] || {};
+          (RULE_ITEM[t].fields || []).forEach((f) => {
+            let v = (vals[f.key] == null ? '' : String(vals[f.key])).trim();
+            if (f.numeric && v !== '') {
+              const n = Number(v);
+              v = Number.isFinite(n) ? n : v;
+            }
+            // 可空字段留空就不写，避免存一堆空串
+            if (v !== '' || f.key === 'amount' && false) {
+              if (v !== '') a[f.key] = v;
+            }
+          });
+          return a;
+        });
+
+        return {
+          id: ruleDraft.id || '',
+          name,
+          enabled: $('rule-enabled').checked,
+          priority: $('rule-priority').value,
+          on_error: $('rule-on-error').value,
+          say,
+          actions,
+        };
+      }
+
+      async function saveRule() {
+        const btn = $('rule-save');
+        const err = $('rule-error');
+        btn.setAttribute('aria-busy', 'true');
+        if (err) err.hidden = true;
+
+        const rule = collectRule();
+
+        // 前端先做一遍最基本的检查，省一次往返；真正的校验在后端
+        let msg = '';
+        if (!rule.name) msg = '规则名不能为空。';
+        else if (!rule.actions.length) msg = '至少要勾一个动作。';
+        else if (!rule.say.regex && !(rule.say[ruleDraft.sayKind] || []).length) {
+          msg = '要写至少一句触发说法。';
+        }
+        if (msg) {
+          btn.removeAttribute('aria-busy');
+          if (err) { err.textContent = msg; err.hidden = false; }
+          return;
+        }
+
+        const r = await apiPost('/api/ui/rules', rule);
+        btn.removeAttribute('aria-busy');
+        const b = r.body || {};
+        if (r.httpOk && b.ok !== false) {
+          toast('规则已保存');
+          closeEditor();
+          await refreshRules();
+          renderKnown();
+        } else {
+          if (err) {
+            err.textContent = '没保存成：' + (b.error || ('服务端返回 ' + (r.status || '连不上')));
+            err.hidden = false;
+          }
+        }
+      }
+
+      async function deleteRule(id, btn) {
+        if (!id) return;
+        btn.setAttribute('aria-busy', 'true');
+        btn.disabled = true;
+        try {
+          const url = API_BASE + '/api/ui/rules?id=' + encodeURIComponent(id) +
+            (TOKEN ? '&t=' + encodeURIComponent(TOKEN) : '');
+          const r = await fetch(url, { method: 'DELETE', credentials: 'include' });
+          let d = null;
+          try { d = await r.json(); } catch (_) { d = null; }
+          const b = d && (d.value || d) || {};
+          if (r.ok && b.ok !== false) {
+            toast('已删除');
+            await refreshRules();
+            renderKnown();
+          } else {
+            toast('没删成：' + (b.error || ('服务端返回 ' + r.status)));
+          }
+        } catch (e) {
+          toast('没删成：连接断了');
+        } finally {
+          btn.removeAttribute('aria-busy');
+          btn.disabled = false;
+        }
+      }
+
+      // 事件绑定（新建入口已经改成「我的规则」组头部的 [+ 新建]，
+      // 由 bindKnown 里统一绑；这里只留弹层自己的按钮）
+      $('rule-cancel')?.addEventListener('click', () => closeEditor());
+      $('rule-save')?.addEventListener('click', () => saveRule());
+      // Esc 或点遮罩关闭时也要把草稿清掉，否则下次打开还是上次的内容
+      $('rule-edit-dialog')?.addEventListener('close', () => {
+        const dlg = $('rule-edit-dialog');
+        if (dlg && dlg.open) return;      // 关闭事件排队期间又被重新打开，别清掉新一轮的草稿
+        ruleDraft = null;
+        ruleOrder = [];
+      });
+      $('rule-say-kind')?.addEventListener('change', () => {
+        ruleDraft.sayKind = $('rule-say-kind').value;
+        updateSayNote();
+      });
+      $('rule-say')?.addEventListener('input', () => {
+        ruleDraft.sayText = $('rule-say').value;
+      });
+      $('rule-priority')?.addEventListener('change', () => {
+        ruleDraft.priority = $('rule-priority').value;
+      });
+      $('rule-on-error')?.addEventListener('change', () => {
+        ruleDraft.on_error = $('rule-on-error').value;
+      });
+      $('rule-enabled')?.addEventListener('change', () => {
+        ruleDraft.enabled = $('rule-enabled').checked;
+      });
+
+      // ---- 文件浏览器（选 open_file 要打开的具体文件） ----
+      // 数据：GET /api/fs/list?path=... → {path,parent,dirs:[{name,path}],files:[{name,path,size,ext}],truncated}
+      // 空 path 返回盘符列表；403 = 系统目录 / 没权限不浏览 —— 用黄旗说人话，不白屏。
+      let rFsPicked = '';          // 当前选中的文件绝对路径
+      let rFsOnPick = null;        // 选完回调 (path) => void
+      let rFsLast = null;          // 最近一次成功列出的目录（失败时保留旧列表，不把人甩进空白）
+      let rFsSeq = 0;              // 请求序号：连点两个目录时只认最后一次
+      let rFsKind = 'file';        // file = 选文件；dir = 选一个目录（「添加目录」用）
+
+      function rFsErr(msg) {
+        const e = document.getElementById('fs-err');
+        if (!e) return;
+        e.textContent = msg || '';
+        e.hidden = !msg;
+      }
+
+      function rFsFmtSize(n) {
+        if (typeof n !== 'number' || n < 0) return '';
+        if (n < 1024) return n + ' B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+        return (n / 1024 / 1024).toFixed(1) + ' MB';
+      }
+
+      function rFsSetPicked(p) {
+        rFsPicked = p || '';
+        const elP = document.getElementById('fs-picked');
+        if (elP) elP.textContent = rFsPicked ? ('已选 │ ' + rFsPicked) : '未选';
+        const ok = document.getElementById('fs-ok');
+        if (ok) ok.disabled = !rFsPicked;
+      }
+
+      // 列表区的单行说明（读取中 / 空目录 / 失败）
+      function rFsNote(text) {
+        const list = document.getElementById('fs-list');
+        if (!list) return;
+        list.textContent = '';
+        const li = document.createElement('li');
+        const d = document.createElement('div');
+        d.className = 'fs-empty';
+        d.textContent = text;
+        li.appendChild(d);
+        list.appendChild(li);
+      }
+
+      // 列目录失败：黄旗说人话 + 回到上一次成功的位置
+      function rFsFail(msg) {
+        rFsErr(msg);
+        const cur = document.getElementById('fs-cur');
+        if (cur) cur.textContent = (rFsLast && rFsLast.path) || '此电脑';
+        const up = document.getElementById('fs-up');
+        if (up) up.disabled = !(rFsLast && rFsLast.path);
+        const here = document.getElementById('fs-here');
+        if (here) here.disabled = rFsKind !== 'dir' || !(rFsLast && rFsLast.path);
+        if (rFsKind === 'dir') {
+          const elP = document.getElementById('fs-picked');
+          if (elP) {
+            elP.textContent = (rFsLast && rFsLast.path)
+              ? ('当前目录 │ ' + rFsLast.path)
+              : '当前目录 │ 此电脑（先进入一个目录）';
+          }
+        }
+        const list = document.getElementById('fs-list');
+        if (list && !list.querySelector('button')) {
+          rFsNote('这里暂时列不出目录。关掉重开可以回到盘符列表，或者直接在上面的输入框粘贴完整路径。');
+        }
+      }
+
+      // 渲染一屏目录内容
+      function rFsRender(data) {
+        const list = document.getElementById('fs-list');
+        const cur = document.getElementById('fs-cur');
+        if (!list) return;
+        rFsLast = data || null;
+        list.textContent = '';
+        rFsErr('');
+
+        const path = (data && data.path) || '';
+        if (cur) cur.textContent = path || '此电脑';
+        const up = document.getElementById('fs-up');
+        // 盘符根（如 D:\）还要能回到盘符列表，所以只有「盘符列表」本身才禁用
+        if (up) up.disabled = !path;
+
+        const dirs = (data && data.dirs) || [];
+        // 选目录时只列目录：文件点不了，不如不显示，少让人误会
+        const files = rFsKind === 'dir' ? [] : ((data && data.files) || []);
+        const here = document.getElementById('fs-here');
+        if (here) here.disabled = rFsKind !== 'dir' || !path;
+        if (rFsKind === 'dir') {
+          const elP = document.getElementById('fs-picked');
+          if (elP) elP.textContent = path ? ('当前目录 │ ' + path) : '当前目录 │ 此电脑（先进入一个目录）';
+        }
+
+        if (!dirs.length && !files.length) {
+          if (!path) rFsNote('没有可显示的磁盘。');
+          else if (rFsKind === 'dir') rFsNote('这个文件夹里没有子目录，可以直接点「选定当前目录」。');
+          else rFsNote('这个文件夹里没有子目录或文件。');
+          return;
+        }
+
+        // 目录在前
+        dirs.forEach((d) => {
+          const li = document.createElement('li');
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('role', 'option');
+          b.setAttribute('aria-selected', 'false');
+          const ico = document.createElement('span');
+          ico.className = 'fs-ico';
+          ico.textContent = '目录';
+          const nm = document.createElement('span');
+          nm.className = 'fs-name';
+          nm.textContent = d.name || d.path || '';
+          b.append(ico, nm);
+          b.addEventListener('click', () => rFsLoad(d.path || ''));
+          li.appendChild(b);
+          list.appendChild(li);
+        });
+
+        // 文件：点一下选中（不立即关闭，等「选定」）
+        files.forEach((f) => {
+          const li = document.createElement('li');
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('role', 'option');
+          b.setAttribute('aria-selected', String(rFsPicked === f.path));
+          const ico = document.createElement('span');
+          ico.className = 'fs-ico';
+          ico.textContent = '文件';
+          const nm = document.createElement('span');
+          nm.className = 'fs-name';
+          nm.textContent = f.name || f.path || '';
+          const sz = document.createElement('span');
+          sz.className = 'fs-size';
+          sz.textContent = rFsFmtSize(f.size);
+          b.append(ico, nm, sz);
+          b.addEventListener('click', () => {
+            rFsSetPicked(f.path || '');
+            list.querySelectorAll('button[aria-selected]').forEach((x) => {
+              x.setAttribute('aria-selected', String(x === b));
+            });
+          });
+          // 双击也可以直接选定
+          b.addEventListener('dblclick', () => {
+            rFsSetPicked(f.path || '');
+            rFsConfirm();
+          });
+          li.appendChild(b);
+          list.appendChild(li);
+        });
+
+        if (data && data.truncated) {
+          const li = document.createElement('li');
+          const d = document.createElement('div');
+          d.className = 'fs-empty';
+          d.textContent = '目录项太多，只列出了前面一部分。可以直接粘贴完整路径。';
+          li.appendChild(d);
+          list.appendChild(li);
+        }
+      }
+
+      async function rFsLoad(path) {
+        const seq = ++rFsSeq;
+        const cur = document.getElementById('fs-cur');
+        if (cur) cur.textContent = '读取中…';
+        rFsErr('');
+        rFsSetPicked('');           // 正在换目录，旧的选中先清掉，避免「选定」拿到上一个目录的文件
+        const up = document.getElementById('fs-up');
+        if (up) up.disabled = true;
+        const here = document.getElementById('fs-here');
+        if (here && rFsKind === 'dir') here.disabled = true;
+        const q = path ? ('?path=' + encodeURIComponent(path)) : '';
+        const sep = q ? '&' : '?';
+        const url = API_BASE + '/api/fs/list' + q + (TOKEN ? sep + 't=' + encodeURIComponent(TOKEN) : '');
+        let r = null;
+        try {
+          r = await fetch(url, { credentials: 'include' });
+        } catch (e) {
+          r = null;
+        }
+        if (seq !== rFsSeq) return;          // 已经有更新的请求了
+        if (!r) {
+          rFsFail('没连上电脑，列不出目录。');
+          return;
+        }
+        let d = null;
+        try { d = await r.json(); } catch (_) { d = null; }
+        if (seq !== rFsSeq) return;
+        if (!r.ok || (d && d.ok === false)) {
+          const code = (d && d.code) || '';
+          let msg;
+          if (r.status === 403) {
+            // 后端把「系统目录 / 没权限 / 越界」都归到 403，用 code 分开说人话
+            if (code === 'NO_PERMISSION') {
+              msg = '没有权限读这个文件夹。换一个文件夹，或者直接粘贴完整路径。';
+            } else if (code === 'ESCAPE') {
+              msg = '这个路径越界了，不允许浏览。换一个文件夹，或者直接粘贴完整路径。';
+            } else {
+              msg = '系统目录不浏览。换一个文件夹，或者直接粘贴完整路径。';
+            }
+          } else if (r.status === 404) {
+            msg = '这个文件夹不在了，可能改名或被删了。';
+          } else if (r.status === 401) {
+            msg = '口令无效或已过期，重新登录后再试。';
+          } else if (r.status === 400) {
+            msg = '这个路径不能浏览。只接受完整路径（例如 D:\\工具），或者换一个文件夹。';
+          } else {
+            msg = '列目录失败（服务端返回 ' + r.status + '）。';
+          }
+          rFsFail(msg);
+          return;
+        }
+        // 服务端统一包成 {ok,value}；兼容裸对象
+        const v = (d && typeof d === 'object' && 'value' in d) ? d.value : d;
+        if (!v || typeof v !== 'object') {
+          rFsFail('列目录失败：服务端返回的内容看不懂。');
+          return;
+        }
+        rFsRender(v);
+      }
+
+      function rFsConfirm() {
+        const dlg = document.getElementById('fs-pick-dialog');
+        if (rFsPicked && typeof rFsOnPick === 'function') {
+          try { rFsOnPick(rFsPicked); } catch (e) { /* 忽略 */ }
+        }
+        if (dlg) dlg.close();
+      }
+
+      // 选目录：进入目标文件夹后点「选定当前目录」
+      function rFsHere() {
+        const dlg = document.getElementById('fs-pick-dialog');
+        const p = (rFsLast && rFsLast.path) || '';
+        if (rFsKind === 'dir' && p && typeof rFsOnPick === 'function') {
+          try { rFsOnPick(p); } catch (e) { /* 忽略 */ }
+        }
+        if (dlg) dlg.close();
+      }
+
+      function rOpenFsBrowser(kind, onPick) {
+        rFsKind = kind === 'dir' ? 'dir' : 'file';
+        rFsOnPick = onPick;
+        rFsLast = null;
+        rFsSetPicked('');
+        rFsErr('');
+        const title = document.getElementById('fs-pick-title');
+        if (title) title.textContent = rFsKind === 'dir' ? '选择目录' : '选择文件';
+        const ok = document.getElementById('fs-ok');
+        if (ok) ok.hidden = rFsKind === 'dir';
+        const here = document.getElementById('fs-here');
+        if (here) {
+          here.hidden = rFsKind !== 'dir';
+          here.disabled = true;
+        }
+        const cur = document.getElementById('fs-cur');
+        if (cur) cur.textContent = '读取中…';
+        rFsNote('读取中…');
+        const up = document.getElementById('fs-up');
+        if (up) up.disabled = true;
+        const dlg = document.getElementById('fs-pick-dialog');
+        if (dlg) dlg.showModal();
+        rFsLoad('');          // 空 path = 盘符列表
+      }
+
+      function rOpenFileBrowser(onPick) {
+        rOpenFsBrowser('file', onPick);
+      }
+
+      function rOpenDirBrowser(onPick) {
+        rOpenFsBrowser('dir', onPick);
+      }
+
+      // 绑定文件浏览器按钮
+      $('fs-cancel')?.addEventListener('click', () => {
+        $('fs-pick-dialog')?.close();
+      });
+      $('fs-ok')?.addEventListener('click', () => rFsConfirm());
+      $('fs-here')?.addEventListener('click', () => rFsHere());
+      $('fs-up')?.addEventListener('click', () => {
+        // 上一层用后端回的 parent；盘符根（如 C:\）再上就是盘符列表
+        if (!rFsLast || !rFsLast.path) return;
+        let parent = rFsLast.parent || '';
+        // 后端对盘符根（如 C:\）回的 parent 是 'C:'（没有反斜杠），
+        // 规范化后还是同一个盘根；这一层再往上应该是盘符列表。
+        if (/^[A-Za-z]:$/.test(parent)) parent = '';
+        rFsLoad(parent);
+      });
+      $('fs-pick-dialog')?.addEventListener('close', () => {
+        const dlg = $('fs-pick-dialog');
+        if (dlg && dlg.open) return;      // 已经重新打开，别清掉新一轮的选择状态
+        rFsSeq += 1;          // 关掉之后才回来的响应不再写列表
+        rFsOnPick = null;
+        rFsKind = 'file';
+        const title = document.getElementById('fs-pick-title');
+        if (title) title.textContent = '选择文件';
+        const ok = document.getElementById('fs-ok');
+        if (ok) ok.hidden = false;
+        const here = document.getElementById('fs-here');
+        if (here) here.hidden = true;
+      });
+
+      // ================= 文件搜索（设置屏） =================
+      // 数据：GET/POST /api/ui/files、POST /api/ui/files/reindex、POST /api/ui/files/test。
+      // 后端没上线时整块只显示黄旗 + 重试，绝不抛错、不白屏。
+      const RFI_STD = [
+        { key: 'desktop', label: '桌面', names: ['desktop', '桌面'] },
+        { key: 'documents', label: '文档', names: ['documents', '文档', 'my documents'] },
+        { key: 'downloads', label: '下载', names: ['downloads', '下载'] },
+        { key: 'pictures', label: '图片', names: ['pictures', '图片', 'my pictures'] },
+        { key: 'videos', label: '视频', names: ['videos', '视频', 'my videos'] },
+        { key: 'music', label: '音乐', names: ['music', '音乐', 'my music'] },
+      ];
+      const RFI_OFFLINE = '文件搜索服务尚未就绪（后端接口未上线）';
+      const RFI_DIR_CACHE = 'ef_files_std_' + location.hostname;
+
+      let rFiState = null;         // 最近一次 GET 的结果（已归一化）
+      let rFiStd = {};             // 标准目录 key → 路径（standard / dirs / 上次缓存）
+      let rFiStdChecked = {};      // 标准目录 key → 是否勾选（草稿）
+      let rFiCustom = [];          // 自定义目录（草稿）
+      let rFiPinned = [];          // [{name, path}]（草稿）
+      let rFiDiskOrder = [];       // ['D:', 'E:', ...]（草稿）
+      let rFiDirty = false;        // 有未保存改动
+      let rFiReindexing = false;
+      let rFiSeq = 0;              // 连点重试时只认最后一次响应
+      let rFiBuildTimer = null;    // 后台重建索引时的轮询定时器
+      let rFiBuildTries = 0;
+      let rFiBuildEpoch = 0;       // 停止轮询时自增，飞行中的旧响应作废
+
+      function rFiBase(p) {
+        const s = String(p || '').replace(/[\\/]+$/, '');
+        const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+        return i >= 0 ? s.slice(i + 1) : s;
+      }
+
+      function rFiDirOf(p) {
+        const s = String(p || '');
+        const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+        if (i < 0) return '';
+        if (i === 2 && s[1] === ':') return s.slice(0, 3);   // D:\报告 → D:\
+        return s.slice(0, i + 1);
+      }
+
+      function rFiNormPath(p) {
+        return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+      }
+
+      function rFiDriveLabel(x) {
+        const s = String(x || '').trim().toUpperCase().replace(/\\+$/, '');
+        if (/^[A-Z]$/.test(s)) return s + ':';
+        if (/^[A-Z]:$/.test(s)) return s;
+        return s;
+      }
+
+      // 服务端统一包 {ok,value}；容错：缺字段给安全默认值，形状完全不对算未就绪
+      function rFiHasShape(v) {
+        return !!v && typeof v === 'object' && !Array.isArray(v) &&
+          ('mode' in v || 'dirs' in v || 'pinned' in v || 'disk_order' in v);
+      }
+
+      function rFiNorm(v) {
+        const o = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+        const arr = (x) => (Array.isArray(x) ? x : []);
+        const num = (x) => ((typeof x === 'number' && isFinite(x)) ? x : null);
+        // pinned：GET 回的是路径字符串数组；名字从 pinned_items 里取，取不到就用文件名。
+        // 也兼容旧形状 [{name,path}]，免得后端调整时前端跟着崩。
+        const pinItems = arr(o.pinned_items);
+        const pinByPath = {};
+        pinItems.forEach((x) => {
+          if (x && typeof x.path === 'string' && x.path) pinByPath[rFiNormPath(x.path)] = x;
+        });
+        const pinned = [];
+        arr(o.pinned).forEach((x) => {
+          const p = (typeof x === 'string') ? x : ((x && typeof x.path === 'string') ? x.path : '');
+          if (!p) return;
+          const it = pinByPath[rFiNormPath(p)] || ((typeof x === 'object' && x) ? x : null);
+          pinned.push({ name: String((it && it.name) || rFiBase(p)), path: String(p) });
+        });
+        if (!pinned.length) {
+          pinItems.forEach((x) => {
+            if (x && typeof x.path === 'string' && x.path) {
+              pinned.push({ name: String(x.name || rFiBase(x.path)), path: String(x.path) });
+            }
+          });
+        }
+        return {
+          mode: (o.mode === 'minor' || o.mode === 'full') ? o.mode : 'common',
+          dirs: arr(o.dirs).filter((p) => typeof p === 'string' && p.trim()).map((p) => p.trim()),
+          pinned,
+          standard: (o.standard && typeof o.standard === 'object' && !Array.isArray(o.standard)) ? o.standard : null,
+          disk_order: arr(o.disk_order).map(rFiDriveLabel).filter(Boolean),
+          recent_count: num(o.recent_count),
+          file_count: num(o.file_count),
+          build_status: (typeof o.build_status === 'string') ? o.build_status : '',
+          last_error: (typeof o.last_error === 'string') ? o.last_error : '',
+          last_build: (typeof o.last_build === 'string') ? o.last_build : '',
+        };
+      }
+
+      function rFiReadCache() {
+        try {
+          const raw = localStorage.getItem(RFI_DIR_CACHE);
+          const o = raw ? JSON.parse(raw) : null;
+          return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+        } catch (e) {
+          return {};
+        }
+      }
+
+      function rFiWriteCache(map) {
+        try { localStorage.setItem(RFI_DIR_CACHE, JSON.stringify(map)); } catch (e) { /* 无痕模式等，忽略 */ }
+      }
+
+      // 六个标准目录的路径来源，优先级：后端 standard → dirs 里认目录名 → 上次缓存
+      // → 从已知标准目录反推家目录补齐（例如知道桌面就能推出文档/下载）。
+      // 这样取消勾选后仍然知道路径，能再勾回来。
+      function rFiResolveStd(v) {
+        const out = {};
+        if (v.standard) {
+          RFI_STD.forEach((s) => {
+            const cands = [s.key, s.label].concat(s.names);
+            for (const c of cands) {
+              if (typeof v.standard[c] === 'string' && v.standard[c]) {
+                out[s.key] = v.standard[c];
+                break;
+              }
+            }
+          });
+        }
+        RFI_STD.forEach((s) => {
+          if (out[s.key]) return;
+          const hit = v.dirs.find((p) => s.names.indexOf(rFiBase(p).toLowerCase()) >= 0);
+          if (hit) out[s.key] = hit;
+        });
+        const cached = rFiReadCache();
+        RFI_STD.forEach((s) => {
+          if (!out[s.key] && typeof cached[s.key] === 'string' && cached[s.key]) out[s.key] = cached[s.key];
+        });
+        let home = '';
+        RFI_STD.forEach((s) => {
+          if (!home && out[s.key]) home = rFiDirOf(out[s.key]).replace(/\\+$/, '');
+        });
+        if (home) {
+          const canonical = { desktop: 'Desktop', documents: 'Documents', downloads: 'Downloads', pictures: 'Pictures', videos: 'Videos', music: 'Music' };
+          RFI_STD.forEach((s) => {
+            if (!out[s.key]) out[s.key] = home + '\\' + canonical[s.key];
+          });
+        }
+        return out;
+      }
+
+      function rFiSplitDirs(v, std) {
+        const stdSet = {};
+        Object.keys(std).forEach((k) => { stdSet[rFiNormPath(std[k])] = true; });
+        const custom = [];
+        const seen = {};
+        v.dirs.forEach((p) => {
+          const n = rFiNormPath(p);
+          if (!n || seen[n] || stdSet[n]) return;
+          seen[n] = true;
+          custom.push(p);
+        });
+        return custom;
+      }
+
+      function rFiFlag(msg) {
+        const el = document.getElementById('rfi-flag');
+        if (!el) return;
+        el.textContent = msg || '';
+        el.hidden = !msg;
+      }
+
+      function rFiPinMsg(msg) {
+        const el = document.getElementById('rfi-pin-msg');
+        if (!el) return;
+        el.textContent = msg || '';
+        el.hidden = !msg;
+      }
+
+      function rFiPinFlag(msg) {
+        const el = document.getElementById('rfi-pin-flag');
+        if (!el) return;
+        el.textContent = msg || '';
+        el.hidden = !msg;
+      }
+
+      function rFiClearMsgs() {
+        rFiFlag('');
+        rFiPinMsg('');
+        rFiPinFlag('');
+        const rn = document.getElementById('rfi-reindex-note');
+        if (rn) { rn.hidden = true; rn.textContent = ''; }
+      }
+
+      function rFiOffline(msg) {
+        rFiStopPoll();
+        const flag = document.getElementById('rfi-flag');
+        if (flag) {
+          flag.textContent = msg || RFI_OFFLINE;
+          flag.hidden = false;
+        }
+        const body = document.getElementById('rfi-body');
+        if (body) body.hidden = true;
+        const retry = document.getElementById('rfi-retry-row');
+        if (retry) retry.hidden = false;
+        const sum = document.getElementById('rfi-sum');
+        if (sum) sum.textContent = '未就绪';
+        rFiPinMsg('');
+        rFiPinFlag('');
+      }
+
+      function rFiReady() {
+        const flag = document.getElementById('rfi-flag');
+        if (flag) { flag.hidden = true; flag.textContent = ''; }
+        const body = document.getElementById('rfi-body');
+        if (body) body.hidden = false;
+        const retry = document.getElementById('rfi-retry-row');
+        if (retry) retry.hidden = true;
+      }
+
+      function rFiIndexText() {
+        const st = rFiState || {};
+        const last = st.last_build || '—';
+        const fc = (typeof st.file_count === 'number') ? st.file_count : '—';
+        const rc = (typeof st.recent_count === 'number') ? st.recent_count : '—';
+        return '上次建立 ' + last + ' │ 文件 ' + fc + ' 条 │ 最近 ' + rc + ' 条';
+      }
+
+      function rFiRenderIndex() {
+        const line = document.getElementById('rfi-index');
+        if (line) line.textContent = rFiIndexText();
+        const sum = document.getElementById('rfi-sum');
+        if (sum) {
+          const fc = (rFiState && typeof rFiState.file_count === 'number') ? rFiState.file_count : '—';
+          sum.textContent = '文件 ' + fc + ' 条';
+        }
+      }
+
+      function rFiPaintMode() {
+        const sel = document.getElementById('rfi-mode');
+        const mode = sel ? sel.value : 'common';
+        document.querySelectorAll('#rfi-defs p').forEach((p) => {
+          p.classList.toggle('is-on', p.dataset.mode === mode);
+        });
+      }
+
+      function rFiRenderStd() {
+        const box = document.getElementById('rfi-std');
+        const hint = document.getElementById('rfi-std-hint');
+        if (!box) return;
+        box.textContent = '';
+        const known = RFI_STD.filter((s) => !!rFiStd[s.key]);
+        box.hidden = known.length === 0;
+        if (hint) {
+          if (!known.length) {
+            hint.hidden = false;
+            hint.textContent = '没有识别到六个标准目录，只列出下面自定义的目录。';
+          } else {
+            hint.hidden = false;
+            hint.textContent = '勾上的目录会进索引；取消勾选就不搜这里。';
+          }
+        }
+        known.forEach((s) => {
+          const lab = document.createElement('label');
+          lab.className = 'fi-check';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.value = s.key;
+          cb.dataset.std = s.key;
+          cb.checked = !!rFiStdChecked[s.key];
+          cb.addEventListener('change', () => {
+            rFiStdChecked[s.key] = cb.checked;
+            rFiMarkDirty();
+          });
+          const tx = document.createElement('span');
+          tx.textContent = s.label;
+          lab.append(cb, tx);
+          box.appendChild(lab);
+        });
+      }
+
+      function rFiRenderCustom() {
+        const box = document.getElementById('rfi-custom');
+        if (!box) return;
+        box.textContent = '';
+        if (!rFiCustom.length) {
+          box.hidden = true;
+          return;
+        }
+        box.hidden = false;
+        rFiCustom.forEach((p, i) => {
+          const li = document.createElement('li');
+          const pathEl = document.createElement('span');
+          pathEl.className = 'fi-path ef-field';
+          pathEl.textContent = p;
+          const acts = document.createElement('span');
+          acts.className = 'fi-acts';
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.className = 'ef-btn small';
+          rm.textContent = '移除';
+          rm.setAttribute('aria-label', '移除目录 ' + p);
+          rm.addEventListener('click', () => {
+            rFiCustom.splice(i, 1);
+            rFiMarkDirty();
+            rFiRenderCustom();
+          });
+          acts.appendChild(rm);
+          li.append(pathEl, acts);
+          box.appendChild(li);
+        });
+      }
+
+      function rFiRenderPins() {
+        const box = document.getElementById('rfi-pins');
+        if (!box) return;
+        box.textContent = '';
+        if (!rFiPinned.length) {
+          const li = document.createElement('li');
+          li.className = 'fi-empty';
+          li.textContent = '还没有钉住的文件。点下面的「+ 钉住文件」，在文件浏览器里挑一个，它会排在这里。';
+          box.appendChild(li);
+          return;
+        }
+        rFiPinned.forEach((p, i) => {
+          const li = document.createElement('li');
+          const tag = document.createElement('span');
+          tag.className = 'ef-tag';
+          tag.textContent = 'No.' + String(i + 1).padStart(3, '0');
+          const main = document.createElement('span');
+          main.className = 'fi-pin-main';
+          const nm = document.createElement('span');
+          nm.className = 'fi-pin-name';
+          nm.textContent = p.name || rFiBase(p.path);
+          const dirEl = document.createElement('span');
+          dirEl.className = 'fi-pin-path ef-field';
+          dirEl.textContent = rFiDirOf(p.path) || p.path;
+          dirEl.title = p.path;
+          main.append(nm, dirEl);
+          const acts = document.createElement('span');
+          acts.className = 'fi-acts';
+          const tryBtn = document.createElement('button');
+          tryBtn.type = 'button';
+          tryBtn.className = 'ef-btn small';
+          tryBtn.textContent = '试一下';
+          tryBtn.setAttribute('aria-label', '试一下 ' + (p.name || p.path));
+          tryBtn.addEventListener('click', () => rFiTestPin(p, tryBtn));
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'ef-btn small';
+          rmBtn.textContent = '移除';
+          rmBtn.setAttribute('aria-label', '移除 ' + (p.name || p.path));
+          rmBtn.addEventListener('click', () => {
+            rFiPinned.splice(i, 1);
+            rFiPinMsg('');
+            rFiPinFlag('');
+            rFiMarkDirty();
+            rFiRenderPins();
+          });
+          acts.append(tryBtn, rmBtn);
+          li.append(tag, main, acts);
+          box.appendChild(li);
+        });
+      }
+
+      function rFiRenderDisks() {
+        const box = document.getElementById('rfi-disks');
+        if (!box) return;
+        box.textContent = '';
+        if (!rFiDiskOrder.length) {
+          const li = document.createElement('li');
+          li.className = 'fi-empty';
+          li.textContent = '还没有磁盘顺序。重建索引之后，这里会按本机磁盘列出来。';
+          box.appendChild(li);
+          return;
+        }
+        rFiDiskOrder.forEach((d, i) => {
+          const li = document.createElement('li');
+          const ord = document.createElement('span');
+          ord.className = 'fi-ord ef-field';
+          ord.textContent = String(i + 1).padStart(2, '0');
+          const drive = document.createElement('span');
+          drive.className = 'fi-drive';
+          drive.textContent = d;
+          const acts = document.createElement('span');
+          acts.className = 'fi-acts';
+          const up = document.createElement('button');
+          up.type = 'button';
+          up.className = 'ef-btn small';
+          up.textContent = '上移';
+          up.disabled = i === 0;
+          up.setAttribute('aria-label', '上移 ' + d);
+          up.addEventListener('click', () => rFiMoveDisk(i, -1));
+          const down = document.createElement('button');
+          down.type = 'button';
+          down.className = 'ef-btn small';
+          down.textContent = '下移';
+          down.disabled = i === rFiDiskOrder.length - 1;
+          down.setAttribute('aria-label', '下移 ' + d);
+          down.addEventListener('click', () => rFiMoveDisk(i, 1));
+          acts.append(up, down);
+          li.append(ord, drive, acts);
+          box.appendChild(li);
+        });
+      }
+
+      function rFiMoveDisk(i, delta) {
+        const j = i + delta;
+        if (j < 0 || j >= rFiDiskOrder.length) return;
+        const tmp = rFiDiskOrder[i];
+        rFiDiskOrder[i] = rFiDiskOrder[j];
+        rFiDiskOrder[j] = tmp;
+        rFiMarkDirty();
+        rFiRenderDisks();
+      }
+
+      function rFiMarkDirty() {
+        rFiDirty = true;
+        const note = document.getElementById('rfi-note');
+        if (note) note.textContent = '有改动还没保存。点「保存」写到电脑上。';
+      }
+
+      function rFiSetDraftFromState() {
+        const st = rFiState;
+        rFiStdChecked = {};
+        RFI_STD.forEach((s) => {
+          rFiStdChecked[s.key] = !!(rFiStd[s.key] &&
+            st.dirs.some((p) => rFiNormPath(p) === rFiNormPath(rFiStd[s.key])));
+        });
+        rFiCustom = rFiSplitDirs(st, rFiStd);
+        rFiPinned = st.pinned.map((p) => ({ name: p.name, path: p.path }));
+        rFiDiskOrder = st.disk_order.slice();
+      }
+
+      function rFiRenderAll() {
+        const sel = document.getElementById('rfi-mode');
+        if (sel) sel.value = (rFiState && rFiState.mode) || 'common';
+        rFiPaintMode();
+        rFiRenderStd();
+        rFiRenderCustom();
+        rFiRenderPins();
+        rFiRenderDisks();
+        rFiRenderIndex();
+      }
+
+      // ---- 后台重建索引时的轮询 ----
+      // 模式切到/离开「完全」时后端会先在后台重建并返回 build_status=running；
+      // 这里每 1.2s 问一次，running 之外都停（idle 或 error），最多等约 3 分钟。
+      function rFiStopPoll() {
+        rFiBuildEpoch += 1;
+        if (rFiBuildTimer) {
+          clearTimeout(rFiBuildTimer);
+          rFiBuildTimer = null;
+        }
+      }
+
+      function rFiSetBuildNote(text) {
+        const note = document.getElementById('rfi-reindex-note');
+        if (!note) return;
+        note.hidden = !text;
+        note.textContent = text || '';
+      }
+
+      function rFiMaybePoll() {
+        if (!rFiState || rFiState.build_status !== 'running') return;
+        rFiSetBuildNote('索引正在后台重建…');
+        rFiStartPoll();
+      }
+
+      function rFiStartPoll() {
+        rFiStopPoll();
+        const ep = rFiBuildEpoch;
+        rFiBuildTries = 0;
+        rFiPollTick(ep);
+      }
+
+      async function rFiPollTick(ep) {
+        if (ep !== rFiBuildEpoch) return;
+        rFiBuildTimer = null;
+        rFiBuildTries += 1;
+        let st = null;
+        try {
+          const url = API_BASE + '/api/ui/files' + (TOKEN ? '?t=' + encodeURIComponent(TOKEN) : '');
+          const r = await fetch(url, { credentials: 'include', cache: 'no-store' });
+          let d = null;
+          try { d = await r.json(); } catch (_) { d = null; }
+          const v = (d && typeof d === 'object' && 'value' in d) ? d.value : null;
+          if (r.ok && d && d.ok !== false && rFiHasShape(v)) st = rFiNorm(v);
+        } catch (e) {
+          st = null;
+        }
+        if (ep !== rFiBuildEpoch) return;
+        if (!st) {
+          // 读不到就再试几次；服务真断了才转离线提示
+          if (rFiBuildTries < 20) {
+            rFiBuildTimer = setTimeout(() => rFiPollTick(ep), 2000);
+          } else {
+            rFiOffline(RFI_OFFLINE);
+          }
+          return;
+        }
+        rFiState = st;
+        rFiStd = rFiResolveStd(st);
+        rFiWriteCache(rFiStd);
+        rFiRenderIndex();
+        if (st.build_status === 'running') {
+          if (rFiBuildTries < 150) {
+            rFiSetBuildNote('索引正在后台重建…（已等约 ' + rFiBuildTries + ' 秒）');
+            rFiBuildTimer = setTimeout(() => rFiPollTick(ep), 1200);
+          } else {
+            rFiSetBuildNote('');
+            rFiFlag('索引还在重建，等得有点久。稍后刷新页面看最新数量。');
+          }
+          return;
+        }
+        // 建完了：失败给黄旗；成功更新索引读数，没未保存改动就整体回读
+        const fc = (typeof st.file_count === 'number') ? st.file_count : null;
+        const lb = st.last_build || '';
+        if (st.build_status === 'error') {
+          rFiSetBuildNote('');
+          rFiFlag('索引重建失败：' + (st.last_error || '服务端没有给出原因') + '。点「重新建立索引」再试一次。');
+          return;
+        }
+        rFiSetBuildNote('索引已重建' + (fc !== null ? '：文件 ' + fc + ' 条' : '') + (lb ? '，上次建立 ' + lb : '') + '。');
+        if (!rFiDirty) {
+          rFiSetDraftFromState();
+          rFiRenderAll();
+          const saveNote = document.getElementById('rfi-note');
+          if (saveNote) saveNote.textContent = '已保存，已生效。';
+        }
+      }
+
+      // 读 GET /api/ui/files。opts.statsOnly = 只更新索引读数（重建索引后不覆盖草稿）
+      async function rFiLoad(opts) {
+        const o = opts || {};
+        const seq = ++rFiSeq;
+        if (!o.statsOnly) {
+          rFiStopPoll();
+          const sum = document.getElementById('rfi-sum');
+          if (sum) sum.textContent = '读取中…';
+          rFiFlag('');
+        }
+        const url = API_BASE + '/api/ui/files' + (TOKEN ? '?t=' + encodeURIComponent(TOKEN) : '');
+        let r = null;
+        try {
+          r = await fetch(url, { credentials: 'include', cache: 'no-store' });
+        } catch (e) {
+          r = null;
+        }
+        if (seq !== rFiSeq) return;
+        let d = null;
+        try { d = r ? await r.json() : null; } catch (_) { d = null; }
+        if (seq !== rFiSeq) return;
+        const v = (d && typeof d === 'object' && 'value' in d) ? d.value : null;
+        if (!r || !r.ok || !d || d.ok === false || !rFiHasShape(v)) {
+          if (!o.statsOnly) rFiOffline(RFI_OFFLINE);
+          return;
+        }
+        rFiState = rFiNorm(v);
+        rFiStd = rFiResolveStd(rFiState);
+        rFiWriteCache(rFiStd);
+        if (o.statsOnly) {
+          rFiRenderIndex();
+          rFiMaybePoll();
+          return;
+        }
+        rFiReady();
+        rFiClearMsgs();
+        rFiSetDraftFromState();
+        rFiDirty = false;
+        const note = document.getElementById('rfi-note');
+        if (note) note.textContent = '改完点「保存」写到电脑上。';
+        rFiRenderAll();
+        rFiMaybePoll();
+      }
+
+      async function rFiSave(btn) {
+        if (!btn || !rFiState) return;
+        const sel = document.getElementById('rfi-mode');
+        const mode = sel ? sel.value : 'common';
+        const dirs = [];
+        const seen = {};
+        const pushDir = (p) => {
+          const n = rFiNormPath(p);
+          if (!n || seen[n]) return;
+          seen[n] = true;
+          dirs.push(p);
+        };
+        RFI_STD.forEach((s) => {
+          if (rFiStdChecked[s.key] && rFiStd[s.key]) pushDir(rFiStd[s.key]);
+        });
+        rFiCustom.forEach(pushDir);
+        const payload = {
+          mode,
+          dirs,
+          pinned: rFiPinned.map((p) => p.path),      // 后端协议：路径字符串数组
+          disk_order: rFiDiskOrder.slice(),
+        };
+        rFiFlag('');
+        btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+        const r = await apiPost('/api/ui/files', payload);
+        const b = r.body || {};
+        if (!r.netError && r.httpOk && b.ok !== false) {
+          rFiDirty = false;
+          btn.disabled = false;
+          flashDone(btn, '已保存');
+          toast('文件搜索设置已保存');
+          await rFiLoad();        // 回读服务端真实值（切到/离开「完全」时后端会后台重建）
+          const note = document.getElementById('rfi-note');
+          if (note && !rFiDirty) {
+            note.textContent = (rFiState && rFiState.build_status === 'running')
+              ? '已保存；索引正在后台重建，完成后会自动更新。'
+              : '已保存，已生效。';
+          }
+        } else {
+          btn.disabled = false;
+          btn.removeAttribute('aria-busy');
+          const why = r.netError
+            ? '没连上电脑，这次改动没有保存。'
+            : (b.error || ('服务端返回 ' + (r.status || '连不上')));
+          rFiFlag('没保存成：' + why + ' 改动还在，可以再点一次「保存」。');
+        }
+      }
+
+      // 重建索引：后端同步执行，返回 {file_count, last_build}；期间按钮显示「重建中…」
+      async function rFiReindex(btn) {
+        if (!btn || rFiReindexing) return;
+        rFiReindexing = true;
+        rFiStopPoll();
+        const was = btn.textContent;
+        const saveBtn = document.getElementById('rfi-save');
+        const note = document.getElementById('rfi-reindex-note');
+        rFiFlag('');
+        btn.disabled = true;
+        btn.textContent = '重建中…';
+        btn.setAttribute('aria-busy', 'true');
+        if (saveBtn) saveBtn.disabled = true;
+        if (note) {
+          note.hidden = false;
+          note.textContent = '正在扫描目录并重建索引；文件多的时候要等一会儿。';
+        }
+
+        const ctl = (typeof window.AbortController === 'function') ? new window.AbortController() : null;
+        const timer = ctl ? setTimeout(() => { try { ctl.abort(); } catch (e) { /* 忽略 */ } }, 120000) : null;
+        const url = API_BASE + '/api/ui/files/reindex' + (TOKEN ? '?t=' + encodeURIComponent(TOKEN) : '');
+        let ok = false;
+        let why = '';
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+            signal: ctl ? ctl.signal : undefined,
+          });
+          let d = null;
+          try { d = await r.json(); } catch (_) { d = null; }
+          const v = (d && typeof d === 'object' && 'value' in d) ? d.value : d;
+          if (r.ok && d && d.ok !== false && !(v && v.ok === false)) {
+            ok = true;
+            if (v && typeof v === 'object' && rFiState) {
+              if (typeof v.file_count === 'number') rFiState.file_count = v.file_count;
+              if (typeof v.last_build === 'string' && v.last_build) rFiState.last_build = v.last_build;
+              rFiRenderIndex();
+            }
+          } else {
+            why = (v && v.error) || (d && d.error) || ('服务端返回 ' + r.status);
+          }
+        } catch (e) {
+          why = (e && e.name === 'AbortError') ? '等了 2 分钟还没建完' : '没连上电脑';
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+
+        rFiReindexing = false;
+        if (saveBtn) saveBtn.disabled = false;
+        btn.removeAttribute('aria-busy');
+        btn.disabled = false;
+        if (ok) {
+          await rFiLoad({ statsOnly: rFiDirty });      // 有未保存改动时只刷新索引读数
+          if (note) {
+            note.hidden = false;
+            const fc = (rFiState && typeof rFiState.file_count === 'number') ? rFiState.file_count : null;
+            const lb = (rFiState && rFiState.last_build) ? rFiState.last_build : '';
+            note.textContent = '索引已重建' + (fc !== null ? '：文件 ' + fc + ' 条' : '') +
+              (lb ? '，上次建立 ' + lb : '') + '。';
+          }
+          btn.textContent = was || '重新建立索引';
+          flashDone(btn, '已重建');
+          toast('索引已重建');
+        } else {
+          btn.textContent = was || '重新建立索引';
+          if (note) {
+            note.hidden = false;
+            note.textContent = '没建成：' + (why || '原因不明') + '。稍后可以再点一次。';
+          }
+          rFiFlag('重建索引失败：' + (why || '服务端没有给出原因') + '。');
+        }
+      }
+
+      // 「试一下」：只问后端索引里能不能搜到这个文件，绝不打开文件
+      async function rFiTestPin(p, btn) {
+        if (!p || !btn) return;
+        const was = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '测试中…';
+        rFiPinMsg('');
+        rFiPinFlag('');
+        const url = API_BASE + '/api/ui/files/test' + (TOKEN ? '?t=' + encodeURIComponent(TOKEN) : '');
+        let done = false;
+        let found = false;
+        let matched = '';
+        let how = '';
+        let why = '';
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: p.path }),
+          });
+          let d = null;
+          try { d = await r.json(); } catch (_) { d = null; }
+          const v = (d && typeof d === 'object' && 'value' in d) ? d.value : d;
+          if (r.ok && d && d.ok !== false && v && typeof v === 'object' && ('found' in v)) {
+            done = true;
+            found = !!v.found;
+            if (typeof v.matched === 'string' && v.matched) matched = v.matched;
+            else if (typeof v.matched === 'number' && v.matched > 0) matched = '命中 ' + v.matched + ' 条';
+            if (typeof v.how === 'string') how = v.how;
+          } else if (r.status === 404) {
+            why = RFI_OFFLINE;
+          } else {
+            why = (v && v.error) || (d && d.error) || ('服务端返回 ' + r.status);
+          }
+        } catch (e) {
+          why = '没连上电脑';
+        }
+        btn.disabled = false;
+        btn.textContent = was || '试一下';
+        if (!done) {
+          rFiPinFlag('试不了：' + (why || '文件搜索服务没有回应') + '。');
+          return;
+        }
+        if (found) {
+          if (matched) {
+            rFiPinFlag('');
+            rFiPinMsg('索引里能搜到：' + matched + '。');
+          } else {
+            // 在索引里，但被当前模式过滤掉了：把后端给的人话原因显示出来
+            rFiPinMsg('');
+            rFiPinFlag(how || '索引里有这个文件，但当前模式搜不到；切到「少数」或「完全」，或者按住 F10 说话。');
+          }
+        } else {
+          rFiPinMsg(how);
+          rFiPinFlag('索引里还搜不到这个文件，试试重建索引');
+        }
+      }
+
+      function rFiAddDir() {
+        rOpenDirBrowser((picked) => {
+          const p = String(picked || '');
+          if (!p) return;
+          const np = rFiNormPath(p);
+          for (const s of RFI_STD) {
+            if (rFiStd[s.key] && rFiNormPath(rFiStd[s.key]) === np) {
+              if (rFiStdChecked[s.key]) {
+                toast('这个目录已经在常用目录里了');
+                return;
+              }
+              rFiStdChecked[s.key] = true;
+              rFiMarkDirty();
+              rFiRenderStd();
+              return;
+            }
+          }
+          if (rFiCustom.some((x) => rFiNormPath(x) === np)) {
+            toast('这个目录已经在常用目录里了');
+            return;
+          }
+          rFiCustom.push(p);
+          rFiMarkDirty();
+          rFiRenderCustom();
+        });
+      }
+
+      function rFiAddPin() {
+        rOpenFileBrowser((picked) => {
+          const p = String(picked || '');
+          if (!p) return;
+          if (rFiPinned.some((x) => rFiNormPath(x.path) === rFiNormPath(p))) {
+            toast('这个文件已经钉住了');
+            return;
+          }
+          rFiPinned.push({ name: rFiBase(p), path: p });
+          rFiPinMsg('');
+          rFiPinFlag('');
+          rFiMarkDirty();
+          rFiRenderPins();
+        });
+      }
+
+      $('rfi-save')?.addEventListener('click', (e) => rFiSave(e.currentTarget));
+      $('rfi-add-dir')?.addEventListener('click', rFiAddDir);
+      $('rfi-add-pin')?.addEventListener('click', rFiAddPin);
+      $('rfi-reindex')?.addEventListener('click', (e) => rFiReindex(e.currentTarget));
+      $('rfi-retry')?.addEventListener('click', () => rFiLoad());
+      $('rfi-mode')?.addEventListener('change', () => {
+        rFiPaintMode();
+        rFiMarkDirty();
+      });
+
+      // ---- 换口令 ----
+      // 后端没有「撤销/生成新口令」的专用接口，但 settings 里的 net.token
+      // 是可写项，写到 _lan_token.txt。所以这里：
+      //   ① 生成一个随机口令（crypto.getRandomValues，不依赖服务器）
+      //   ② POST /api/ui/settings {key:"net.token", value:新口令}
+      //   ③ 明确告诉用户「要重启服务才生效」——不能假装当下就断了所有人
+      // 只在 schema 里真有 net.token 且非只读时才启用这个按钮。
+      function genToken() {
+        const buf = new Uint8Array(6);
+        (crypto || window.crypto).getRandomValues(buf);
+        // 用 URL 安全字符，手机上手打好认
+        return Array.from(buf, (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+      }
+
+      async function applyTokenButtonState() {
+        const btn = document.getElementById('revoke');
+        const note = document.getElementById('revoke-note');
+        if (!btn) return;
+        const item = (setSchema || []).find((s) => s && s.key === 'net.token');
+        if (!item) {
+          btn.disabled = true;
+          btn.setAttribute('aria-disabled', 'true');
+          if (note) note.textContent = '当前配置里没有访问口令这一项，暂不支持在手机上换。';
+          return;
+        }
+        if (item.readonly) {
+          btn.disabled = true;
+          btn.setAttribute('aria-disabled', 'true');
+          if (note) note.textContent = '访问口令是只读项，需要在电脑上改。';
+          return;
+        }
+        btn.disabled = false;
+        btn.removeAttribute('aria-disabled');
+      }
+
+      document.getElementById('revoke-ok')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.setAttribute('aria-busy', 'true');
+        const note = document.getElementById('revoke-note');
+        const tok = genToken();
+        const r = await apiPost('/api/ui/settings', { key: 'net.token', value: tok });
+        btn.removeAttribute('aria-busy');
+        // 对话框自己关掉（wireDialogs 只管 data-close，这里手动关）
+        const dlg = document.getElementById('confirm');
+        if (dlg && dlg.open) dlg.close();
+        const b = r.body || {};
+        if (r.httpOk && b.ok !== false) {
+          if (note) {
+            note.innerHTML = '';
+            note.append(
+              document.createTextNode('新口令已写入电脑上的 _lan_token.txt：'),
+            );
+            const code = el('b', null, tok);
+            code.style.fontFamily = 'var(--ef-font-mono, monospace)';
+            note.append(code, document.createTextNode('。重启电脑上的服务后生效，届时所有设备都要用它重新登录。'));
+          }
+          toast('新口令已保存，重启服务后生效');
+        } else {
+          const why = b.error || ('服务端返回 ' + (r.status || '连不上'));
+          if (note) note.textContent = '没换成：' + why;
+          toast('没换成：' + why);
+        }
+      });
+
+      // 麦克风：改了就提交（key=mic.mode）
+      document.querySelectorAll('#mic-seg input[name="mic"]').forEach((inp) =>
+        inp.addEventListener('change', async () => {
+          if (!inp.checked) return;
+          const r = await apiPost('/api/ui/settings', { key: 'mic.mode', value: inp.value });
+          const note = document.getElementById('mic-note');
+          if (r.netError) {
+            if (note) note.textContent = '没连上电脑，这次改动没有保存。';
+            refreshSettings();
+            return;
+          }
+          const b = r.body || {};
+          if (r.httpOk && b.ok !== false) {
+            if (note) {
+              note.textContent = '已切换。' + (b.effect === 'restart' || b.detail?.effect === 'restart'
+                ? '这项要重启服务才生效。' : '已生效。');
+            }
+          } else {
+            if (note) note.textContent = '没改成：' + (b.error || '服务端拒绝了这次修改');
+            refreshSettings();       // 回到真实值，避免界面撒谎
+          }
+        }),
+      );
+
+      // 屏幕常亮：纯前端 wakeLock，不依赖后端
+      let wakeLock = null;
+      async function syncWake() {
+        const on = document.getElementById('sw-wake')?.checked;
+        try {
+          if (on && !wakeLock && 'wakeLock' in navigator) {
+            wakeLock = await navigator.wakeLock.request('screen');
+            wakeLock.addEventListener('release', () => { wakeLock = null; });
+          } else if (!on && wakeLock) {
+            await wakeLock.release();
+            wakeLock = null;
+          }
+        } catch (e) {
+          // 浏览器不支持或被拒 → 把开关拨回去，不假装成功
+          const sw = document.getElementById('sw-wake');
+          if (sw && on) sw.checked = false;
+          toast('这台手机不支持保持屏幕常亮');
+        }
+      }
+      document.getElementById('sw-wake')?.addEventListener('change', syncWake);
+
+      // 保存：把可改的项逐个 POST（服务端一次只收一个 key）
+      document.getElementById('save')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        b.setAttribute('aria-busy', 'true');
+        const note = document.getElementById('save-note');
+
+        // 本次要提交的项：麦克风（若可改）+ 提示音（若 schema 有）
+        const jobs = [];
+        const mic = document.querySelector('#mic-seg input[name="mic"]:checked');
+        if (mic && !mic.disabled) jobs.push({ key: 'mic.mode', value: mic.value });
+        const beep = document.getElementById('sw-beep');
+        if (beep && !beep.disabled) {
+          const beepItem = (setSchema || []).find((s) => /beep|sound|tone/i.test(s.key));
+          if (beepItem && !beepItem.readonly) jobs.push({ key: beepItem.key, value: beep.checked });
+        }
+
+        if (!jobs.length) {
+          b.removeAttribute('aria-busy');
+          if (note) note.textContent = '当前没有可保存的改动。';
+          return;
+        }
+
+        let okN = 0;
+        let needRestart = false;
+        const errs = [];
+        for (const j of jobs) {
+          const r = await apiPost('/api/ui/settings', j);
+          const body = r.body || {};
+          if (r.httpOk && body.ok !== false) {
+            okN += 1;
+            const eff = body.effect || (body.detail && body.detail.effect) || '';
+            if (eff === 'restart') needRestart = true;
+          } else {
+            errs.push(body.error || ('服务端返回 ' + (r.status || '连不上')));
+          }
+        }
+
+        b.removeAttribute('aria-busy');
+        if (!errs.length) {
+          flashDone(b, '已保存');
+          if (note) {
+            note.textContent = needRestart
+              ? '已保存 ' + okN + ' 项。其中有的要重启服务才生效。'
+              : '已保存 ' + okN + ' 项，已生效。';
+          }
+          refreshSettings();
+        } else {
+          if (note) note.textContent = '有 ' + errs.length + ' 项没保存成：' + errs[0];
+          refreshSettings();
+        }
+      });
+
+      // ---- 按屏拉数据：每屏独立，失败不白屏 ----
+      // 设置表单没有提交动作；拦下默认 submit，免得回车刷新页面丢掉改动
+      document.getElementById('settings-form')?.addEventListener('submit', (e) => e.preventDefault());
+
+      fillServerLine();
+      if (screen === 'remote') {
+        refreshStatus();
+      } else if (screen === 'records') {
+        refreshRecords();
+        setInterval(refreshRecords, 10000);
+      } else if (screen === 'devices') {
+        refreshDevices();
+        setInterval(refreshDevices, 5000);
+      } else if (screen === 'settings') {
+        refreshSettings();
+        refreshKnown();
+        refreshRules();
+        rFiLoad();
+      }
+
+      // 样张用：?state=recording / ?state=recognizing 把界面摆到那个状态，
+      // 方便截图时看到「录音中」和「识别中」是什么样。
+      //
+      // 修过的坑：这里原来调 start() 和 clearInterval(timer)，
+      // 但本文件根本没有 start 这个函数（录音入口叫 startRec），
+      // timer 也没定义 —— 带 ?state=recording 打开会直接抛
+      // ReferenceError，整个 module 后面的代码全部不执行，
+      // 页面看起来像「没反应」。现在改成手动摆 UI 状态，不碰真实录音。
+      const state = q.get('state');
+      if (!state) { connect(); refreshStatus(); }
+      if (state === 'recording') {
+        // 只摆样子：不连 WS、不申请麦克风
+        talk.classList.add('is-recording');
+        main.textContent = '松开结束';
+        hint.textContent = '录音中 │ 最长 15 秒';
+        talk.disabled = true;
+        setLevel(0.62);
+        micRead.textContent = '输入电平 62%';
+      } else if (state === 'offline') {
+        // 断连 / 口令过期：这是「指令被丢弃」最常见的原因，要让用户一眼看到
+        link.innerHTML = '';
+        link.append(
+          el('span', 'ef-state is-draft', '未连接'),
+          el('span', 'ef-field', location.hostname + ':' + (H.dataset.httpPort || 8765)),
+        );
+        // 口令页是 /login（服务端注册的路由）；不要用内联 onclick，
+        // 也没有 login.html 这个静态文件。
+        const relogin = el('a', 'ef-btn small', '重新输入口令');
+        relogin.href = '/login';
+        link.append(relogin);
+        talk.disabled = true;
+        main.textContent = '按住说话';
+        hint.textContent = '连接断开，3 秒后重连';
+        setLevel(0);
+        micRead.textContent = '未连接 │ 不能录音';
+        result.innerHTML =
+          '<span class="flag">没发出去</span><span class="line">连接断了，这段录音没有送到电脑</span>' +
+          '<div class="meta"><span class="ef-field">口令可能过期了</span></div>';
+      } else if (state === 'failed') {
+        result.innerHTML =
+          '<span class="flag">没听清</span><span class="line">再说一次，慢一点</span>' +
+          '<div class="meta"><span class="ef-field">识别 1.2 s</span><span class="ef-field">18:07:02</span></div>';
+        hint.textContent = '松开结束 │ 最长 15 秒';
+      } else if (state === 'recognizing') {
+        setRecognizing();
+        hint.textContent = '已发送，等待识别';
+        result.innerHTML =
+          '<span class="flag">识别中</span><span class="line">正在把录音变成文字</span>' +
+          '<div class="meta"><span class="ef-field">已发送 1.2 s</span><span class="ef-field">——</span></div>';
+      }
+    </script>
+  </body>
+</html>
