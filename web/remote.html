@@ -136,6 +136,66 @@
       .chips-quick .ef-chip {
         justify-content: center;
       }
+      /* ---------- 打字指令 ---------- */
+      /* 输入区和上面的麦克风块同一种「1px 细线 + 纸白」分区；输入框是输入控件，
+         按规范必须直角；发送是可点主操作，所以黄块 + 右下切角（套件 .ef-btn 自带）。
+         黄只做填充，字用 --ef-on-signal（深浅两套都是墨色）。 */
+      .text-cmd {
+        display: grid;
+        gap: 0.5rem;
+        padding: 0.65rem 0.8rem 0.75rem;
+        border: 1px solid var(--ef-rule);
+        background: var(--ef-panel);
+      }
+      .text-cmd-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 1rem;
+      }
+      .text-cmd-row {
+        display: flex;
+        align-items: stretch;
+        gap: 0.5rem;
+      }
+      .text-cmd-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 2.75rem;
+        padding: 0.55rem 0.65rem;
+        border: 1px solid var(--ef-rule);
+        border-radius: 0;                 /* 输入框一律直角（规范 §3.2） */
+        background: var(--ef-paper);
+        color: var(--ef-ink);
+        font: inherit;
+        font-size: 1rem;                  /* 16px：iOS 聚焦时不放大页面 */
+        line-height: 1.4;
+        box-sizing: border-box;
+        -webkit-appearance: none;
+        appearance: none;
+      }
+      .text-cmd-input::placeholder {
+        color: var(--ef-ink-2);
+        opacity: 1;
+      }
+      .text-cmd-input:focus-visible {
+        outline: 2px solid var(--ef-trace);
+        outline-offset: 1px;
+        border-color: var(--ef-ink);
+      }
+      .text-cmd-row .ef-btn.text-send {
+        flex: none;
+        --fill: var(--ef-signal);         /* 黄只做填充：发送是可点的主操作 */
+        --wipe: var(--ef-on-signal);      /* 擦入墨底（深浅两套都用同一个墨） */
+        color: var(--ef-on-signal);
+        min-height: 2.75rem;
+        padding: 0.55rem 1.5rem 0.55rem 1rem; /* 右侧留出切角，不压字 */
+        font-size: 0.95rem;
+      }
+      .text-cmd-row .ef-btn.text-send:is(:hover, :focus-visible):not(:disabled),
+      .text-cmd-row .ef-btn.text-send:active:not(:disabled) {
+        color: var(--ef-signal);          /* 墨底上反过来用黄字，对比不丢 */
+      }
       .rec-result {
         min-height: 4.4rem;
       }
@@ -801,6 +861,34 @@
           <span class="line">按住说话，或者点下面的快捷块</span>
         </div>
 
+        <!-- 打字指令：不想说话时直接打字，和语音走同一条 /api/text、同一条结果条。
+             输入框是输入控件，按规范直角；发送是可点主操作，黄块 + 切角。
+             不做输入历史下拉（用户明确不要）。 -->
+        <section class="text-cmd" aria-labelledby="text-cmd-label">
+          <div class="text-cmd-head">
+            <span class="ef-pair">
+              <span class="ef-eyebrow slash">Type</span>
+              <span id="text-cmd-label">打字指令</span>
+            </span>
+          </div>
+          <form class="text-cmd-row" id="text-form" autocomplete="off" novalidate>
+            <input
+              class="text-cmd-input"
+              id="text-input"
+              type="text"
+              name="text"
+              placeholder="输入指令，比如：打开 B 站"
+              enterkeyhint="send"
+              autocomplete="off"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+              aria-label="输入指令"
+            />
+            <button class="ef-btn text-send" id="text-send" type="submit" disabled>发送</button>
+          </form>
+        </section>
+
         <!-- 常说的几句：点了就直接发，不用按住 -->
         <div class="chips-quick" role="group" aria-label="快捷指令">
           <button class="ef-chip" type="button" data-cmd="急停">急停</button>
@@ -1293,8 +1381,14 @@
       const bar = document.querySelector('.mic .ef-progress');
       const result = document.getElementById('result');
       const link = document.getElementById('link');
+      const textForm = document.getElementById('text-form');
+      const textInput = document.getElementById('text-input');
+      const textSend = document.getElementById('text-send');
 
       let recording = false;
+      let textSending = false;      // 打字指令发送中：和按住说话互斥
+      let textComposing = false;    // 中文输入法选词中：回车只上屏，不发送
+      let wsAuthFailed = false;     // WS 回报口令无效：按住说话要一直禁用
       let ws = null;
       let wsReady = false;
       let audioCtx = null, mediaStream = null, proc = null;
@@ -1321,10 +1415,15 @@
         talk.disabled = true;
         hint.textContent = '连接断开，3 秒后重连';
       };
+      // 按住说话能不能按：文字发送中 / 录音中 / 未连上 / 口令失败都不能按。
+      // 文字发送结束后由这里按当前 WS 状态恢复，而不是无脑置 false。
+      function syncTalkDisabled() {
+        talk.disabled = !!(textSending || recording || !wsReady || wsAuthFailed);
+      }
 
       // 把服务端 message 拆成「结果 │ 识别 x.x s │ 执行 x.x s」
       // 服务端格式："已打开记事本（识别 1.20s，执行 0.35s）"
-      function renderResult(ok, text, message) {
+      function renderResult(ok, text, message, flagOverride) {
         let body = message || '';
         let rec = '', run = '';
         const m = body.match(/（识别\s*([\d.]+)\s*s，执行\s*([\d.]+)\s*s）/);
@@ -1333,7 +1432,7 @@
           run = m[2];
           body = body.replace(m[0], '').trim();
         }
-        const flag = ok ? '已执行' : '没听清';
+        const flag = flagOverride || (ok ? '已执行' : '没听清');
         const line = (text ? text + ' │ ' : '') + (body || (ok ? '' : '再说一次，慢一点'));
         const now = new Date().toLocaleTimeString('zh-CN', { hour12: false });
         result.innerHTML =
@@ -1356,13 +1455,15 @@
         ws.binaryType = 'arraybuffer';
         ws.onopen = () => {
           wsReady = true;
-          talk.disabled = false;
+          wsAuthFailed = false;
+          syncTalkDisabled();
           hint.textContent = '松开结束 │ 最长 15 秒';
           if (link) link.querySelector('.ef-state')?.classList.remove('is-draft');
           refreshStatus();
         };
         ws.onclose = () => {
           wsReady = false;
+          wsAuthFailed = false;
           setOffline();
           setTimeout(connect, 3000);
         };
@@ -1375,13 +1476,14 @@
             setLevel(0);
             micRead.textContent = '待命 │ 未录音';
             hint.textContent = '松开结束 │ 最长 15 秒';
-            talk.disabled = false;
+            syncTalkDisabled();
             main.textContent = '按住说话';
             talk.classList.remove('is-recording');
             refreshStatus();
           } else if (m.type === 'auth_failed') {
+            wsAuthFailed = true;
             hint.textContent = '口令无效，请重新登录';
-            talk.disabled = true;
+            syncTalkDisabled();
           }
         };
       }
@@ -1471,15 +1573,17 @@
       }
 
       async function startRec() {
-        if (recording || !wsReady) return;
+        if (recording || !wsReady || textSending) return;   // 文字发送中不抢麦
         const ok = await ensureMic();
         if (!ok) return;
+        if (recording || !wsReady || textSending) return;
         if (audioCtx.state === 'suspended') audioCtx.resume();
         buffers = [];
         recording = true;
         recStart = Date.now();
         talk.classList.add('is-recording');
         talk.disabled = true;                 // 录音中不允许再按
+        updateTextSend();                     // 录音中禁用文字发送
         main.textContent = '松开结束';
         hint.textContent = '录音中 │ 最长 15 秒';
       }
@@ -1487,6 +1591,7 @@
       function stopRec() {
         if (!recording) return;
         recording = false;
+        updateTextSend();                     // 录完这口气，文字发送恢复可用
         const secs = Math.max(0.1, (Date.now() - recStart) / 1000);
         talk.classList.remove('is-recording');
         main.textContent = '按住说话';
@@ -1498,7 +1603,7 @@
           hint.textContent = '没录到声音';
           setLevel(0);
           micRead.textContent = '待命 │ 未录音';
-          talk.disabled = false;
+          syncTalkDisabled();
           return;
         }
         const merged = new Int16Array(total);
@@ -1516,7 +1621,7 @@
         } catch (e) {
           setLevel(0);
           hint.textContent = '发送失败，连接可能断了';
-          talk.disabled = false;
+          syncTalkDisabled();
         }
       }
 
@@ -1545,13 +1650,157 @@
             });
             const d = await r.json();
             const dt = ((Date.now() - t0) / 1000).toFixed(1);
-            const v = d.value || d;
-            renderResult(!!v.ok, cmd, (v.message || v.error || '') + '（执行 ' + dt + 's）');
+            const reply = pickTextReply({ body: d });
+            renderResult(reply.ok, cmd,
+              withElapsed((reply.message || reply.error || ''), reply.elapsed));
           } catch (e) {
             result.innerHTML = '<span class="flag">没发出去</span><span class="line">连接断了，这条指令没有送到电脑</span>';
           }
         }),
       );
+
+      // ---- 打字指令：和语音共用 /api/text 与同一条结果条 ----
+      // 空输入 / 录音中 / 发送中，发送按钮都按不了；发送期间按住说话也禁用。
+      function updateTextSend() {
+        const raw = textInput ? textInput.value.trim() : '';
+        textSend.disabled = !raw || recording || textSending;
+        if (!textSending) textSend.textContent = '发送';
+      }
+
+      // 结果条同款黄旗：网络失败 / 非 2xx 时说一句人能看懂的话（不用红）。
+      function renderTextSendError(flag, line) {
+        result.textContent = '';
+        result.appendChild(el('span', 'flag', flag || '没发出去'));
+        result.appendChild(el('span', 'line', line || '这条指令没有送到电脑'));
+        const meta = el('div', 'meta');
+        meta.appendChild(el('span', 'ef-field', new Date().toLocaleTimeString('zh-CN', { hour12: false })));
+        result.appendChild(meta);
+        result.setAttribute('aria-live', 'polite');
+      }
+
+      // /api/text 的返回外面有统一包装（{ok,value,error,code,detail}），
+      // value 可能是匹配到的名字（字符串），也可能再嵌一层 {ok,message}，这里都摊平。
+      // 耗时只认服务端真的返回的数字；没有就不显示，不自己算、不编造。
+      function pickTextReply(res) {
+        const body = res && res.body && typeof res.body === 'object' ? res.body : null;
+        const raw = body && body.raw && typeof body.raw === 'object' ? body.raw : body;
+        const nested = raw && raw.value && typeof raw.value === 'object' ? raw.value : null;
+        const inner = nested || raw;
+        const detail = nested && nested.detail && typeof nested.detail === 'object'
+          ? nested.detail
+          : ((raw && raw.detail && typeof raw.detail === 'object') ? raw.detail : {});
+        const pickStr = (a, b, c) => {
+          for (const v of [a, b, c]) {
+            if (typeof v === 'string' && v.trim()) return v.trim();
+          }
+          return '';
+        };
+        const message = pickStr(nested && nested.message, detail.message, inner && inner.message)
+          || pickStr(raw && raw.message);
+        const error = pickStr(inner && inner.error, raw && raw.error, body && body.error);
+        const matched = pickStr(inner && inner.matched, detail.matched,
+          typeof (raw && raw.value) === 'string' ? raw.value : '');
+        const elapsed = [detail.elapsed, raw && raw.elapsed, inner && inner.elapsed,
+          detail.duration, raw && raw.duration]
+          .find((x) => typeof x === 'number' && isFinite(x) && x >= 0);
+        return {
+          ok: !!(body && body.ok),
+          message: message,
+          error: error,
+          matched: matched,
+          elapsed: elapsed === undefined ? null : elapsed,
+        };
+      }
+
+      // 服务端给了耗时数字就附在句子里；message 自己已经带了真实耗时就不重复加。
+      function withElapsed(msg, elapsed) {
+        if (elapsed === null || elapsed === undefined) return msg;
+        if (/执行\s*[\d.]+\s*s/.test(msg)) return msg;
+        const sec = elapsed.toFixed(2) + ' s';
+        return msg ? msg + '（执行 ' + sec + '）' : '执行 ' + sec;
+      }
+
+      // 非 2xx：按状态码说人话，不把原始英文/错误码糊到界面上。
+      function textHttpErrorLine(status, serverMsg) {
+        if (status === 401 || status === 403) return '口令无效或已过期，去登录页重新输入口令后再试';
+        if (status === 400) return '这条指令没发出去：' + (serverMsg || '内容不符合接口要求');
+        if (status === 413) return '指令太长了，短一点再发';
+        if (status === 429) return '发得太快了，等一下再试';
+        if (status >= 500) return '电脑那边出错了' + (serverMsg ? '：' + serverMsg : '') + '，稍后再试';
+        return '电脑没接住这条指令' + (serverMsg ? '：' + serverMsg : '') + '（HTTP ' + status + '）';
+      }
+
+      async function sendTextCommand() {
+        if (textSending || recording) return;
+        const raw = textInput.value.trim();
+        if (!raw) { updateTextSend(); return; }
+
+        textSending = true;
+        textSend.disabled = true;
+        textSend.textContent = '发送中…';
+        textSend.setAttribute('aria-busy', 'true');
+        talk.disabled = true;                 // 文字发送期间禁用按住说话
+        textInput.value = '';                 // 发出就清空，避免结束后误清掉新输入
+        // 手机键盘弹起时把输入框顶回可视区，别被键盘盖住
+        try { textInput.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+        result.textContent = '';
+        result.appendChild(el('span', 'flag', '发送中'));
+        result.appendChild(el('span', 'line', '正在把指令送到电脑…'));
+
+        let res = null;
+        try {
+          res = await apiPost('/api/text', { text: raw });
+        } catch (_) {
+          res = { httpOk: false, status: 0, body: null, netError: true };
+        }
+        const reply = pickTextReply(res);
+
+        if (res && res.httpOk && res.body && reply.ok) {
+          const msg = reply.message || (reply.matched ? '已执行：' + reply.matched : '');
+          renderResult(true, raw, withElapsed(msg, reply.elapsed));
+        } else if (res && res.httpOk && res.body && !reply.ok) {
+          // 服务端收到了但没执行（比如没匹配到应用）：沿用快捷块的失败态
+          const msg = reply.message || reply.error || '没执行成功，换个说法再试';
+          renderResult(false, raw, withElapsed(msg, reply.elapsed), '没执行');
+        } else if (!res || res.netError || res.status === 0) {
+          renderTextSendError('没发出去', '没连上电脑，检查一下网络，或电脑上的服务是否在运行');
+        } else if (res.httpOk && !res.body) {
+          renderTextSendError('不确定', '电脑回的内容看不懂，去记录屏确认这条指令有没有执行');
+        } else {
+          const status = res.status || 0;
+          const srvMsg = reply.error || (res.body && res.body.error) || '';
+          renderTextSendError(
+            (status === 401 || status === 403) ? '口令不对' : '没发出去',
+            textHttpErrorLine(status, srvMsg),
+          );
+        }
+
+        textSending = false;
+        textSend.removeAttribute('aria-busy');
+        textSend.textContent = '发送';
+        updateTextSend();
+        syncTalkDisabled();
+        try { textInput.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+      }
+
+      // 输入变化：空输入时发送按钮保持禁用
+      textInput.addEventListener('input', updateTextSend);
+      // 中文输入法：选词中的回车只上屏，不能当发送
+      textInput.addEventListener('compositionstart', () => { textComposing = true; });
+      textInput.addEventListener('compositionend', () => { textComposing = false; });
+      textInput.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.keyCode !== 13) return;
+        if (e.isComposing || e.keyCode === 229 || textComposing) return;  // 交给输入法上屏
+        e.preventDefault();                 // 自己发，避免再触发一次 submit
+        sendTextCommand();
+      });
+      // 点「发送」走 submit；选词中即使浏览器误触发 submit 也不发
+      textForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (textComposing) return;
+        sendTextCommand();
+      });
+      updateTextSend();
 
       // 兜底：每 5 秒刷一次真实状态（WS 断了也能看到数值）
       setInterval(refreshStatus, 5000);
