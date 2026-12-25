@@ -184,6 +184,13 @@ WILLING_WORDS = sorted({
     "我", "想", "要",
 }, key=len, reverse=True)
 
+# 站点名前面的「动作动词」：「打开b站搜索我的世界」「点开B站搜xx」。
+# 只在 before 侧剥 —— after 侧的「打开」可能是搜索词本身
+# （比如搜的就是「打开」这个词）。
+BEFORE_VERBS = sorted({
+    "打开", "点开", "启动", "进入", "点进",
+}, key=len, reverse=True)
+
 # 剥完噪音后，before 侧可能残留的碎片单字。
 # 这些字单独出现在 before 里一定没意义（「帮我搜」→「帮」），
 # 只用于 before 侧清理，绝不碰关键词。
@@ -399,10 +406,17 @@ def match_search(text, apps):
                         key=len, reverse=True)
 
         # ① before 几乎一定是噪音（「帮我」「我想看」「在」），可以反复剥
-        pb = _peel(before or "", intent)
-        pb = _peel(pb, WILLING_WORDS)   # 意愿词只在 before 侧剥
-        pb = _peel(pb, noise)
-        pb = _peel(pb, WEAK_EDGE_WORDS)
+        # 循环剥：「帮我打开b站」先剥「帮我」→ 下一轮剥「打开」。
+        pb = before or ""
+        for _ in range(3):
+            _old = pb
+            pb = _peel(pb, intent)
+            pb = _peel(pb, WILLING_WORDS)   # 意愿词只在 before 侧剥
+            pb = _peel(pb, noise)
+            pb = _peel(pb, BEFORE_VERBS)    # 打开/点开/启动 —— 只剥 before 侧
+            pb = _peel(pb, WEAK_EDGE_WORDS)
+            if pb == _old:
+                break
         # 剥完可能剩碎片（「帮我搜」→「帮」），清掉
         pb = _clean_residue(pb)
 
@@ -458,7 +472,17 @@ def match_search(text, apps):
     if name:
         # 「B站」裸写但没有搜索意图、也没有关键词 → 不算搜索（交给 Tier 1 打开首页）
         if not has_intent:
-            probe = _extract_query(before, after, {}, noise)
+            # 同 build 的 before 侧剥法：把「打开/点开/帮我」之类剥掉再判断。
+            # 否则「打开B站」会被当成搜「打开」，而不是打开 B 站首页。
+            pb_p = before or ""
+            for _ in range(3):
+                _oldp = pb_p
+                pb_p = _peel(pb_p, noise)
+                pb_p = _peel(pb_p, BEFORE_VERBS)
+                pb_p = _peel(pb_p, WILLING_WORDS)
+                if pb_p == _oldp:
+                    break
+            probe = _extract_query(_clean_residue(pb_p), after, {}, noise)
             if not probe:
                 return None, None, "不是搜索指令"   # 就是「B站」本身
         return build(name, before, after)

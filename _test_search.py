@@ -177,5 +177,29 @@ for text, want_q in [("搜B站 周杰伦 晴天", "周杰伦晴天"),
 
 print("=" * 70)
 print(f"通过 {passed} 项 / 失败 {failed} 项")
+# --- 7. 「打开B站搜索xx」这种说法：动作动词「打开」不能被带进关键词 ---
+_open_cases = [
+    "打开b站搜索我的世界",
+    "打开b站搜我的世界",
+    "打开b站 我的世界",
+    "帮我打开b站搜索我的世界",
+]
+for t in _open_cases:
+    _n, u, w = L.match_search(t, apps)
+    check(f"打开类说法没解析出结果: {t} ({w})", u is not None)
+    check(f"「打开」被带进关键词: {t} -> {w}", u and "%E6%89%93%E5%BC%80" not in u)
+    check(f"关键词不是 我的世界: {t} -> {w}", u and "%E6%88%91%E7%9A%84%E4%B8%96%E7%95%8C" in u)
+
+# --- 7b. 「打开B站」应该是打开首页，不是搜索 ---
+_n, u, w = L.match_search("打开B站", apps)
+check("打开B站被误判成搜索", u is None)
+check(f"打开B站应返回「不是搜索指令」，实际 {w}", w == "不是搜索指令")
+
+# --- 7c. after 侧的「打开」是关键词本身，不能剥 ---
+_n, u, w = L.match_search("搜B站 打开", apps)
+check("after 侧关键词「打开」被误剥", u and "%E6%89%93%E5%BC%80" in u)
+_n, u, w = L.match_search("B站 打开我的世界", apps)
+check("after 侧「打开我的世界」被误剥", u and "%E6%89%93%E5%BC%80" in u and "%E6%88%91%E7%9A%84%E4%B8%96%E7%95%8C" in u)
+
 print("=" * 70)
 sys.exit(0 if failed == 0 else 1)
