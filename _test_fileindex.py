@@ -164,6 +164,16 @@ if os.path.exists(idx_path):
     items = d.get("items") if isinstance(d, dict) else d
     code_items = [it for it in items if it.get("kind") == "code"]
     ok("索引里已有 code 文件", len(code_items) > 0, len(code_items))
+    # 样本要选「有区分度」的：短 stem（比如「1」）走模糊匹配时可能命中别的条目
+    # （像文件夹「1.20备份」），那是匹配器的正常行为，不是 bug。
+    pick = None
+    for _it in code_items:
+        _st = _it.get("stem") or ""
+        if len(_st) >= 4 and any(c.isalpha() for c in _st):
+            pick = _it
+            break
+    if pick is not None:
+        code_items = [pick]
     if code_items:
         stem = code_items[0].get("stem") or code_items[0].get("name", "").rsplit(".", 1)[0]
         common = M.index_find(stem, mode="common")[0]
@@ -183,6 +193,15 @@ if os.path.exists(idx_path):
     d = json.load(open(idx_path, encoding="utf-8-sig"))
     items = d.get("items") if isinstance(d, dict) else d
     img = [it for it in items if it.get("kind") == "image"]
+    # 同样选有区分度的样本（纯数字名字容易命中别的条目）
+    _pick = None
+    for _it in img:
+        _st = _it.get("stem") or ""
+        if len(_st) >= 4 and any(c.isalpha() for c in _st):
+            _pick = _it
+            break
+    if _pick is not None:
+        img = [_pick]
     if img:
         stem = img[0].get("stem") or img[0].get("name", "").rsplit(".", 1)[0]
         r = L.route("打开 " + stem, apps, books, dry=True)

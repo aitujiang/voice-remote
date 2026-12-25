@@ -364,11 +364,28 @@ check("whisper_size == small", _env.get("whisper_size") == "small",
 
 _root = _env.get("whisper_model_path") or os.path.join(BASE_DIR, "models")
 _small = os.path.join(_root, "faster-whisper-small")
-check("small 模型目录存在", os.path.isdir(_small), _small)
+# 模型有两种合法放法：
+#   ① 直接目录 models/faster-whisper-small/model.bin（旧）
+#   ② HF 缓存 models/models--Systran--faster-whisper-small/…（faster-whisper 官方写法）
+# 只要其中一种在就算有模型。
+_hf = os.path.join(_root, "models--Systran--faster-whisper-small")
+check("small 模型目录存在", os.path.isdir(_small) or os.path.isdir(_hf),
+      f"找过 {_small} 和 {_hf}")
 _bin = os.path.join(_small, "model.bin")
-check("model.bin 存在且 > 100MB",
-      os.path.isfile(_bin) and os.path.getsize(_bin) > 100 * 1024 * 1024,
-      f"{_bin} size={os.path.getsize(_bin) if os.path.isfile(_bin) else 'N/A'}")
+if not os.path.isfile(_bin) and os.path.isdir(_hf):
+    _cands = []
+    for _r, _d, _fs in os.walk(_hf):
+        for _f in _fs:
+            _p = os.path.join(_r, _f)
+            try:
+                if os.path.getsize(_p) > 100 * 1024 * 1024:
+                    _cands.append(_p)
+            except OSError:
+                pass
+    _bin = _cands[0] if _cands else ""
+check("模型文件存在且 > 100MB",
+      bool(_bin) and os.path.isfile(_bin) and os.path.getsize(_bin) > 100 * 1024 * 1024,
+      f"{_bin} size={os.path.getsize(_bin) if _bin and os.path.isfile(_bin) else 'N/A'}")
 
 _check = L.get_env()
 check("launcher.get_env() 读到的也是 small",
