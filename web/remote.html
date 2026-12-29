@@ -877,7 +877,7 @@
               id="text-input"
               type="text"
               name="text"
-              placeholder="输入指令，比如：打开 B 站"
+              placeholder="多条用 /// 分隔，如：打开b站///点击我的///点击收藏"
               enterkeyhint="send"
               autocomplete="off"
               autocapitalize="off"
@@ -1712,6 +1712,24 @@
         };
       }
 
+      // 批量指令（/// 分隔）的返回解析：
+      // {ok, value:{steps:[{text,ok,tier,matched,message,error}], total, done, ok_all, stopped_at}}
+      function pickBatchReply(res) {
+        const body = res && res.body && typeof res.body === 'object' ? res.body : null;
+        const raw = body && body.raw && typeof body.raw === 'object' ? body.raw : body;
+        const v = raw && raw.value;
+        if (!v || typeof v !== 'object') return null;
+        return {
+          steps: Array.isArray(v.steps) ? v.steps : [],
+          total: v.total || 0,
+          done: v.done || 0,
+          ok_all: !!v.ok_all,
+          stopped_at: v.stopped_at,
+          truncated: !!v.truncated,
+          ok: !!(raw && raw.ok),
+        };
+      }
+
       // 服务端给了耗时数字就附在句子里；message 自己已经带了真实耗时就不重复加。
       function withElapsed(msg, elapsed) {
         if (elapsed === null || elapsed === undefined) return msg;
@@ -1748,11 +1766,46 @@
         result.appendChild(el('span', 'line', '正在把指令送到电脑…'));
 
         let res = null;
+        const isBatch = raw.includes('///');
         try {
-          res = await apiPost('/api/text', { text: raw });
+          res = await apiPost(isBatch ? '/api/text/batch' : '/api/text', { text: raw });
         } catch (_) {
           res = { httpOk: false, status: 0, body: null, netError: true };
         }
+
+        if (isBatch) {
+          const b = pickBatchReply(res);
+          if (res && res.httpOk && b) {
+            const failedIdx = b.steps.findIndex((s) => !s.ok);
+            if (b.ok_all) {
+              renderResult(true, raw,
+                '全部完成 ' + b.done + '/' + b.total + (b.truncated ? '（超过上限，只执行前 ' + b.total + ' 条）' : ''),
+                '已执行');
+            } else if (failedIdx >= 0) {
+              const f = b.steps[failedIdx];
+              renderResult(false, raw,
+                '第 ' + (failedIdx + 1) + ' 步「' + f.text + '」失败：' + (f.error || f.message || '未匹配') +
+                '；已执行 ' + b.done + '/' + b.total, '没执行');
+            } else {
+              renderResult(false, raw, '没执行', '没执行');
+            }
+          } else if (!res || res.netError || res.status === 0) {
+            renderTextSendError('没发出去', '没连上电脑，检查一下网络，或电脑上的服务是否在运行');
+          } else {
+            const status = res.status || 0;
+            const srvMsg = (res.body && res.body.error) || '';
+            renderTextSendError((status === 401 || status === 403) ? '口令不对' : '没发出去',
+              textHttpErrorLine(status, srvMsg));
+          }
+          textSending = false;
+          textSend.removeAttribute('aria-busy');
+          textSend.textContent = '发送';
+          updateTextSend();
+          syncTalkDisabled();
+          try { textInput.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+          return;
+        }
+
         const reply = pickTextReply(res);
 
         if (res && res.httpOk && res.body && reply.ok) {

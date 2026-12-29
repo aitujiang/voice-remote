@@ -821,6 +821,22 @@ API_ACTIONS = {
 }
 
 
+BATCH_SEP = "///"          # 多条指令的分隔符（三个斜杠，不会出现在 URL/路径里）
+BATCH_MAX_STEPS = 10         # 一次最多执行几条（防误输入超长串）
+
+
+def _split_batch(text):
+    """把「打开b站///点击我的///点收藏」拆成多条指令。
+
+    用 /// 而不是 / —— 单个 / 会出现在 URL（https://…）和路径（D:\a\b）里，
+    拆开就把整条指令毁了。/// 在正常指令里几乎不会出现。
+    空段忽略；只做 strip，不改内容。
+    """
+    if not isinstance(text, str):
+        return []
+    return [seg.strip() for seg in text.split(BATCH_SEP) if seg.strip()]
+
+
 def _result_json(r):
     """Result -> 可直接 json.dumps 的 dict。
 
@@ -2740,6 +2756,67 @@ def api_dispatch(method, path, query, body_bytes, send_json):
             # 完全不进统计 —— 控制台数字会长期偏低，看不出真实用量。
             _record_command(text.strip(), bool(getattr(r, "ok", False)))
             send_json(200, _result_json(r))
+            return
+
+        if path == "/api/text/batch":
+            text = payload.get("text")
+            if not isinstance(text, str) or not text.strip():
+                send_json(*_json_error("BAD_REQUEST", "缺少 text（非空字符串）", 400))
+                return
+            segs = _split_batch(text)
+            if not segs:
+                send_json(*_json_error("BAD_REQUEST", "没有可执行的指令（用 /// 分隔多条）", 400))
+                return
+            truncated = len(segs) > BATCH_MAX_STEPS
+            segs = segs[:BATCH_MAX_STEPS]
+            stop_on_error = payload.get("stop_on_error", True) is not False
+            steps = []
+            stopped_at = None
+            t0 = time.time()
+            for i, seg in enumerate(segs):
+                try:
+                    r = api.run_text(seg)
+                    ok = bool(getattr(r, "ok", False))
+                    detail = getattr(r, "detail", None) or {}
+                    tier = detail.get("tier")
+                    matched = detail.get("matched")
+                    message = detail.get("message") or ""
+                    err = "" if ok else (str(getattr(r, "error", "") or "") or "未匹配")
+                except Exception as e:            # noqa: BLE001
+                    ok = False
+                    tier = None
+                    matched = None
+                    message = ""
+                    err = "执行异常：%s" % e
+                steps.append({"text": seg, "ok": ok, "tier": tier,
+                              "matched": matched, "message": message,
+                              "error": err})
+                _ui_record_event("text", text=seg, ok=ok,
+                                 message=str(matched or message or err),
+                                 code="")
+                _record_command(seg, ok)
+                if not ok and stop_on_error:
+                    stopped_at = i
+                    break
+                if i < len(segs) - 1:
+                    # 步间等待：打开类（Tier 1 应用 / 1.3 搜索）要等窗口/页面起来 → 800ms；
+                    # 其余（点击/按键/音量等）300ms 就够。否则「点击我的」后立刻
+                    # 「点击收藏」会找不到控件。
+                    tier_num = tier if isinstance(tier, (int, float)) else None
+                    gap = 0.8 if tier_num in (1, 1.3) else 0.3
+                    time.sleep(gap)
+            done = len(steps)
+            ok_all = done == len(segs) and all(st["ok"] for st in steps)
+            send_json(200, {
+                "ok": ok_all,
+                "value": {
+                    "steps": steps, "total": len(segs), "done": done,
+                    "ok_all": ok_all, "stopped_at": stopped_at,
+                    "truncated": truncated,
+                    "elapsed": round(time.time() - t0, 2),
+                },
+                "error": "", "code": "", "detail": {},
+            })
             return
 
         if path == "/api/call":
